@@ -4,12 +4,12 @@ export interface QuickSearchBang {
   favicon: string;
   category: string;
   buildUrl: (query: string, lang: string) => string;
+  isAiMode?: boolean;
 }
 
 const enc = encodeURIComponent;
 
 export const QUICK_SEARCH_BANGS: QuickSearchBang[] = [
-  // Wikipedia
   { bang: '!w',       name: 'Wikipedia',              favicon: 'wikipedia.org',             category: 'Encyclopedia', buildUrl: (q, l) => `https://${l}.wikipedia.org/w/index.php?title=Special:Search&go=Go&search=${enc(q)}&ns0=1` },
   { bang: '!wen',     name: 'Wikipedia (English)',     favicon: 'wikipedia.org',             category: 'Encyclopedia', buildUrl: (q) => `https://en.wikipedia.org/w/index.php?title=Special:Search&go=Go&search=${enc(q)}&ns0=1` },
   { bang: '!wde',     name: 'Wikipedia (Deutsch)',     favicon: 'wikipedia.org',             category: 'Encyclopedia', buildUrl: (q) => `https://de.wikipedia.org/w/index.php?title=Spezial:Suche&go=Go&search=${enc(q)}&ns0=1` },
@@ -26,7 +26,6 @@ export const QUICK_SEARCH_BANGS: QuickSearchBang[] = [
   { bang: '!wcs',     name: 'Wikipedia (Čeština)',     favicon: 'wikipedia.org',             category: 'Encyclopedia', buildUrl: (q) => `https://cs.wikipedia.org/w/index.php?title=Speci%C3%A1ln%C3%AD:Hledat&go=Go&search=${enc(q)}&ns0=1` },
   { bang: '!wel',     name: 'Wikipedia (Ελληνικά)',    favicon: 'wikipedia.org',             category: 'Encyclopedia', buildUrl: (q) => `https://el.wikipedia.org/w/index.php?title=Special:Search&go=Go&search=${enc(q)}&ns0=1` },
 
-  // Shopping
   { bang: '!a',       name: 'Amazon',                  favicon: 'amazon.com',                category: 'Shopping', buildUrl: (q, l) => { const d: Record<string,string> = { de:'amazon.de', fr:'amazon.fr', it:'amazon.it', es:'amazon.es', nl:'amazon.nl', pl:'amazon.pl', pt:'amazon.com.br', sv:'amazon.se', da:'amazon.de', en:'amazon.com', hi:'amazon.in' }; return `https://www.${d[l] || 'amazon.com'}/s?k=${enc(q)}`; } },
   { bang: '!ade',     name: 'Amazon.de',               favicon: 'amazon.de',                 category: 'Shopping', buildUrl: (q) => `https://www.amazon.de/s?k=${enc(q)}` },
   { bang: '!afr',     name: 'Amazon.fr',               favicon: 'amazon.fr',                 category: 'Shopping', buildUrl: (q) => `https://www.amazon.fr/s?k=${enc(q)}` },
@@ -54,7 +53,6 @@ export const QUICK_SEARCH_BANGS: QuickSearchBang[] = [
   { bang: '!idat',    name: 'idealo.at',                 favicon: 'idealo.at',                    category: 'Shopping', buildUrl: (q) => `https://www.idealo.at/preisvergleich/MainSearchProductCategory.html?q=${enc(q)}` },
   { bang: '!check24', name: 'Check24',                 favicon: 'check24.de',                category: 'Shopping', buildUrl: (q) => `https://www.check24.de/produkte/?q=${enc(q)}` },
 
-  // Social
   { bang: '!r',       name: 'Reddit',                  favicon: 'reddit.com',                category: 'Social', buildUrl: (q) => `https://www.reddit.com/search?q=${enc(q)}` },
   { bang: '!rsub',    name: 'Reddit Subreddit',         favicon: 'reddit.com',                category: 'Social', buildUrl: (q) => `https://www.reddit.com/r/${enc(q)}` },
   { bang: '!x',       name: 'X (Twitter)',             favicon: 'x.com',                     category: 'Social', buildUrl: (q) => `https://x.com/search?q=${enc(q)}` },
@@ -65,7 +63,6 @@ export const QUICK_SEARCH_BANGS: QuickSearchBang[] = [
   { bang: '!tiktok',  name: 'TikTok',                  favicon: 'tiktok.com',                category: 'Social', buildUrl: (q) => `https://www.tiktok.com/search?q=${enc(q)}` },
   { bang: '!p',       name: 'Pinterest',               favicon: 'pinterest.com',             category: 'Social', buildUrl: (q) => `https://www.pinterest.com/search/pins/?q=${enc(q)}` },
 
-  // Video & Music
   { bang: '!y',       name: 'YouTube',                 favicon: 'youtube.com',               category: 'Video & Music', buildUrl: (q) => `https://www.youtube.com/results?search_query=${enc(q)}` },
   { bang: '!yt',      name: 'YouTube',                 favicon: 'youtube.com',               category: 'Video & Music', buildUrl: (q) => `https://www.youtube.com/results?search_query=${enc(q)}` },
   { bang: '!sp',      name: 'Spotify',                 favicon: 'spotify.com',               category: 'Video & Music', buildUrl: (q) => `https://open.spotify.com/search/${enc(q)}` },
@@ -74,7 +71,6 @@ export const QUICK_SEARCH_BANGS: QuickSearchBang[] = [
   { bang: '!ste',     name: 'Steam',                   favicon: 'store.steampowered.com',    category: 'Video & Music', buildUrl: (q) => `https://store.steampowered.com/search/?term=${enc(q)}` },
   { bang: '!imdb',    name: 'IMDB',                    favicon: 'imdb.com',                  category: 'Video & Music', buildUrl: (q) => `https://www.imdb.com/find?q=${enc(q)}` },
 
-  // Search Engines
   { bang: '!g',       name: 'Google',                  favicon: 'google.com',                 category: 'Search', buildUrl: (q) => `https://www.google.com/search?q=${enc(q)}` },
   { bang: '!gi',      name: 'Google Images',           favicon: 'google.com',                 category: 'Search', buildUrl: (q) => `https://www.google.com/search?q=${enc(q)}&tbm=isch` },
   { bang: '!b',       name: 'Bing',                    favicon: 'bing.com',                   category: 'Search', buildUrl: (q) => `https://www.bing.com/search?q=${enc(q)}` },
@@ -89,7 +85,6 @@ export const QUICK_SEARCH_BANGS: QuickSearchBang[] = [
   { bang: '!qwi',     name: 'Qwant Images',            favicon: 'qwant.com',                  category: 'Search', buildUrl: (q) => `https://www.qwant.com/?q=${enc(q)}&t=images` },
   { bang: '!eco',     name: 'Ecosia',                  favicon: 'ecosia.org',                 category: 'Search', buildUrl: (q) => `https://www.ecosia.org/search?q=${enc(q)}` },
 
-  // Developer & Tech
   { bang: '!gh',      name: 'GitHub',                  favicon: 'github.com',                category: 'Developer', buildUrl: (q) => `https://github.com/search?q=${enc(q)}` },
   { bang: '!ghr',     name: 'GitHub Repos',            favicon: 'github.com',                category: 'Developer', buildUrl: (q) => `https://github.com/search?q=${enc(q)}&type=repositories` },
   { bang: '!ghc',     name: 'GitHub Code',             favicon: 'github.com',                category: 'Developer', buildUrl: (q) => `https://github.com/search?q=${enc(q)}&type=code` },
@@ -101,7 +96,6 @@ export const QUICK_SEARCH_BANGS: QuickSearchBang[] = [
   { bang: '!docker',  name: 'Docker Hub',              favicon: 'hub.docker.com',            category: 'Developer', buildUrl: (q) => `https://hub.docker.com/search?q=${enc(q)}` },
   { bang: '!aw',      name: 'Arch Linux Wiki',         favicon: 'wiki.archlinux.org',        category: 'Developer', buildUrl: (q) => `https://wiki.archlinux.org/index.php?search=${enc(q)}` },
 
-  // Maps & Travel
   { bang: '!maps',    name: 'Google Maps',             favicon: 'maps.google.com',           category: 'Maps & Travel', buildUrl: (q) => `https://maps.google.com/maps?q=${enc(q)}` },
   { bang: '!mapsg',   name: 'Google Maps',             favicon: 'maps.google.com',           category: 'Maps & Travel', buildUrl: (q) => `https://maps.google.com/maps?q=${enc(q)}` },
   { bang: '!mapsa',   name: 'Apple Maps',              favicon: 'maps.apple.com',            category: 'Maps & Travel', buildUrl: (q) => `https://maps.apple.com/maps?q=${enc(q)}` },
@@ -114,19 +108,17 @@ export const QUICK_SEARCH_BANGS: QuickSearchBang[] = [
   { bang: '!ab',      name: 'Airbnb',                  favicon: 'airbnb.com',                category: 'Maps & Travel', buildUrl: (q) => `https://www.airbnb.com/s/${enc(q)}/homes` },
   { bang: '!sky',     name: 'Skyscanner',              favicon: 'skyscanner.net',            category: 'Maps & Travel', buildUrl: (q) => `https://www.skyscanner.net/flights-from/${enc(q)}/` },
 
-  // AI & Tools
+  { bang: '!ai',      name: 'xPrivo AI',               favicon: '/assets/logo/xprivo-app.png', category: 'AI & Tools', isAiMode: true, buildUrl: (q) => q },
   { bang: '!cgpt',    name: 'ChatGPT',                 favicon: 'chat.openai.com',           category: 'AI & Tools', buildUrl: (q) => `https://chat.openai.com/?q=${enc(q)}` },
   { bang: '!perp',    name: 'Perplexity',              favicon: 'perplexity.ai',             category: 'AI & Tools', buildUrl: (q) => `https://www.perplexity.ai/search?q=${enc(q)}` },
   { bang: '!wa',      name: 'Wolfram|Alpha',           favicon: 'wolframalpha.com',          category: 'AI & Tools', buildUrl: (q) => `https://www.wolframalpha.com/input?i=${enc(q)}` },
   { bang: '!deepl',   name: 'DeepL',                   favicon: 'deepl.com',                 category: 'AI & Tools', buildUrl: (q) => `https://www.deepl.com/translator#auto/auto/${enc(q)}` },
   { bang: '!gt',      name: 'Google Translate',        favicon: 'translate.google.com',      category: 'AI & Tools', buildUrl: (q) => `https://translate.google.com/?text=${enc(q)}` },
 
-  // News
   { bang: '!bbc',     name: 'BBC News',                favicon: 'bbc.co.uk',                 category: 'News', buildUrl: (q) => `https://www.bbc.co.uk/search?q=${enc(q)}` },
   { bang: '!nyt',     name: 'NY Times',                favicon: 'nytimes.com',               category: 'News', buildUrl: (q) => `https://www.nytimes.com/search?query=${enc(q)}` },
   { bang: '!espn',    name: 'ESPN',                    favicon: 'espn.com',                  category: 'News', buildUrl: (q) => `https://www.espn.com/search/results?q=${enc(q)}` },
 
-  // Knowledge & Reference
   { bang: '!d',       name: 'TheFreeDictionary',       favicon: 'thefreedictionary.com',     category: 'Reference', buildUrl: (q) => `https://www.thefreedictionary.com/${enc(q)}` },
   { bang: '!cd',      name: 'Cambridge Dictionary',    favicon: 'dictionary.cambridge.org',  category: 'Reference', buildUrl: (q) => `https://dictionary.cambridge.org/search/?q=${enc(q)}` },
   { bang: '!leo',     name: 'dict.leo.org',            favicon: 'leo.org',                   category: 'Reference', buildUrl: (q) => `https://dict.leo.org/german-english/${enc(q)}` },
@@ -135,7 +127,6 @@ export const QUICK_SEARCH_BANGS: QuickSearchBang[] = [
   { bang: '!wh',      name: 'WikiHow',                 favicon: 'wikihow.com',               category: 'Reference', buildUrl: (q) => `https://www.wikihow.com/Special:GoogSearch?search=${enc(q)}` },
   { bang: '!gscholar',name: 'Google Scholar',          favicon: 'scholar.google.com',        category: 'Reference', buildUrl: (q) => `https://scholar.google.com/scholar?q=${enc(q)}` },
 
-  // Archive & Misc
   { bang: '!ais',     name: 'archive.is',              favicon: 'archive.is',                category: 'Reference', buildUrl: (q) => `https://archive.is/${enc(q)}` },
   { bang: '!archive', name: 'Internet Archive',        favicon: 'archive.org',               category: 'Reference', buildUrl: (q) => `https://web.archive.org/web/*/${enc(q)}` },
   { bang: '!zillow',  name: 'Zillow',                  favicon: 'zillow.com',                category: 'Reference', buildUrl: (q) => `https://www.zillow.com/homes/${enc(q)}_rb/` },

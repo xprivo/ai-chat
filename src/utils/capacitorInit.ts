@@ -2,6 +2,7 @@ import { Capacitor } from '@capacitor/core';
 import { App } from '@capacitor/app';
 import { migrateToCapacitorStorage } from './capacitorStorage';
 import { configureRevenueCat } from './revenueCatDummy';
+import { flushPendingSync } from './cloudSync';
 import { SETUP_CONFIG } from '../config/setup';
 
 export async function initializeCapacitor(): Promise<void> {
@@ -39,26 +40,21 @@ export async function initializeCapacitor(): Promise<void> {
       }
 
       App.addListener('appStateChange', (state) => {
-        if (state.isActive) {
-          //console.log('App resumed');
-        } else {
-          //console.log('App backgrounded');
+        if (!state.isActive) {
+          flushPendingSync();
         }
       });
 
       App.addListener('appUrlOpen', (event) => {
-        //console.log('App opened with URL:', event.url);
       });
 
       App.addListener('backButton', (event) => {
-        //console.log('Back button pressed', event);
       });
 
     } catch (error) {
       console.error('Error initializing Capacitor:', error);
     }
   } else {
-    //console.log('Running in web browser');
   }
 }
 

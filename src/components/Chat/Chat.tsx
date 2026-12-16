@@ -1,14 +1,31 @@
 import { SETUP_CONFIG } from '../../config/setup';
+import { collapseBlankLines } from '../../utils/docExport/markdownBlocks';
+import { DOC_CONTEXT_ENABLED, EMPTY_DOC_PLAN, injectDocBlock, planDocuments, prepareLongDocs } from '../../utils/docContext';
+import type { AiRoute } from '../../utils/docMap';
 import React, { useState, useRef, useEffect } from 'react';
-import { Chat as ChatType, Message, FileReference, ImageReference, APIMessage, SearchResults, Workspace, Expert } from '../../types';
+import { Chat as ChatType, Message, FileReference, ImageReference, APIMessage, SearchResults, Workspace, Expert, CitationSource, DocUse } from '../../types';
 import { MessageList } from './MessageList';
 import { ChatInput } from './ChatInput';
 import { ChatHeader } from './ChatHeader';
 import { InfoBoxes } from './InfoBoxes';
+import { InAppBrowser } from '@capgo/inappbrowser';
 import { sendChatMessage } from '../../utils/api';
+import { getTeamExpertById } from '../../utils/teamShare';
+import { pickRestoredModel } from '../../utils/chatModel';
+import { getE2eeModelOptions } from '../../utils/globalE2ee';
+import { useChatTabTitle } from '../../utils/chatTitleInTab';
+import { useTeamE2eeOnly, useTeamPolicy, getTeamPolicy } from '../../utils/teamPolicy';
+import { compressPrivateContext, getServiceModel, resolvePrivateModel, effectiveReasoning, PrivateRecall } from '../../utils/privatemodeClient';
+import { IMAGE_RECALL_ENABLED, collectRecallCandidates, requestAttachmentRecall } from '../../utils/imageRecall';
+import { buildMemorySystemPart, memoryUpdateDue, updateMemoryFromChat } from '../../utils/memory';
+import { getActiveLocation, locationSystemPart, locationLabel } from '../../utils/location';
+import { buildCompressionInput, sanitizeSummary, contextSystemPart, dropStaleContext, hasValidCompressedContext, messagesForModel } from '../../utils/contextCompression';
 import { useFiles, useDateSetting, useAISettings } from '../../hooks/useLocalStorage';
 import { useTranslation } from '../../hooks/useTranslation';
 import { SponsoredContent } from './SponsoredContent';
+import { SponsoredSection, SponsoredSectionAd } from '../SearchEngine/SponsoredSection';
+import { Co2StatsCard } from './Co2StatsCard';
+import { ProtectedDataCard } from './ProtectedDataCard';
 import { PremiumOverlay } from '../UI/PremiumOverlay';
 import { ErrorOverlay } from '../UI/ErrorOverlay';
 import { SplitChatOverlay } from '../UI/SplitChatOverlay';
@@ -18,9 +35,13 @@ import { capacitorStorage } from '../../utils/capacitorStorage';
 import { setupKeyboardHandler, cleanupKeyboardHandler } from '../../utils/keyboardHandler';
 import { fetchProModels, ImportantNotification } from '../../utils/proModels';
 import { Briefcase, Sparkles, X } from 'lucide-react';
+import { useCo2Stats } from '../../hooks/useCo2Stats';
+import { useProtectedData } from '../../hooks/useProtectedData';
 import { Browser } from '@capacitor/browser';
 import { Capacitor } from '@capacitor/core';
- 
+import { AudioReference } from '../../types';
+import { getPricingV2 } from '../../utils/pricingV2';
+
 interface ChatProps {
   chat: ChatType;
   onUpdateChat: (chat: ChatType) => void;
@@ -33,25 +54,45 @@ interface ChatProps {
   onUpdateExperts: (experts: Expert[]) => void;
   onDeleteExpert: (expertId: string) => void;
   onShowProOverlay: () => void;
+  savedChatCount?: number;
   onToggleSidebar?: () => void;
   isSidebarOpen?: boolean;
 }
 
 
-export default function Chat({ chat, onUpdateChat, onDeleteChat, workspaceInstructions, expertInstructions, toneInstructions, workspaces, experts, onUpdateExperts, onDeleteExpert, onShowProOverlay, onToggleSidebar, isSidebarOpen }: ChatProps) {
+const SAVE_HINT_MIN_CHATS = 2;
+const SAVE_HINT_DISMISSED_KEY = 'save_chats_hint_dismissed';
+const compressingChats = new Set<string>();
+const failedCompressions = new Set<string>();
+
+export default function Chat({ chat, onUpdateChat, onDeleteChat, workspaceInstructions, expertInstructions, toneInstructions, workspaces, experts, onUpdateExperts, onDeleteExpert, onShowProOverlay, savedChatCount, onToggleSidebar, isSidebarOpen }: ChatProps) {
   const { t, i18n } = useTranslation();
   const { aiSettings, saveAISettings } = useAISettings();
   const [isLoading, setIsLoading] = useState(false);
+  const modelRestoreDone = useRef<string | null>(null);
+  const [proModelsSettled, setProModelsSettled] = useState(false);
+  const [, forceCompressRender] = useState(0);
+  const chatRef = useRef(chat);
+  chatRef.current = chat;
+  const isMountedRef = useRef(true);
+  useEffect(() => { isMountedRef.current = true; return () => { isMountedRef.current = false; }; }, []);
   const [streamingMessage, setStreamingMessage] = useState('');
   const [streamingMessageId, setStreamingMessageId] = useState<string | null>(null);
   const streamingMessageRef = useRef('');
+  const streamingThoughtSignatureRef = useRef<string>('');
   const [searchKeywords, setSearchKeywords] = useState('');
   const [searchResults, setSearchResults] = useState<SearchResults | null>(null);
   const [isSearching, setIsSearching] = useState(false);
+  const [isRecallingImages, setIsRecallingImages] = useState(false);
+  const [searchDeciding, setSearchDeciding] = useState(false);
+  const [recallImages, setRecallImages] = useState<ImageReference[]>([]);
+  const [recalledDocs, setRecalledDocs] = useState<string[]>([]);
+  const [recallDocCandidates, setRecallDocCandidates] = useState<string[]>([]);
   const [isAssemblingResults, setIsAssemblingResults] = useState(false);
   const [chatFiles, setChatFiles] = useState<Record<string, string>>({});
   const [chatImages, setChatImages] = useState<Record<string, string>>({});
   const [currentChatTitle, setCurrentChatTitle] = useState(chat.title);
+  useChatTabTitle(currentChatTitle, !currentChatTitle || ['New Chat', 'Nouveau Chat', 'Neuer Chat', t('chat_new_chat'), t('newChat')].includes(currentChatTitle));
   const [sponsoredContent, setSponsoredContent] = useState<any[]>([]);
   const [isLoadingSponsoredContent, setIsLoadingSponsoredContent] = useState(false);
   const [isInfoBoxVisible, setInfoboxVisible] = useState(true);
@@ -71,9 +112,17 @@ export default function Chat({ chat, onUpdateChat, onDeleteChat, workspaceInstru
 
   const abortControllerRef = useRef<AbortController | null>(null);
   const streamingSearchResultsRef = useRef<{ results: any; lastUserMsgIndex: number } | null>(null);
+  const streamingCitationSourcesRef = useRef<CitationSource[]>([]);
+  const [streamingSearchSteps, setStreamingSearchSteps] = useState<Array<{ step: number; query: string; results: any[] }>>([]);
+  const streamingSearchStepsRef = useRef<Array<{ step: number; query: string; results: any[] }>>([]);
   
   const { files, saveFile } = useFiles();
   const { useCurrentDate } = useDateSetting();
+  const { totalCo2Saved, co2StatsEnabled, addCo2Saved, setCo2StatsVisible } = useCo2Stats();
+  const { totalProtectedData, protectedDataEnabled, addProtectedData, setProtectedDataVisible } = useProtectedData();
+  const streamingCo2Ref = useRef<number>(0);
+  const streamingProtectedDataRef = useRef<number>(0);
+  const streamingSmallModelRef = useRef<boolean>(false);
   const [showSourcesModal, setShowSourcesModal] = useState(false);
   const [sourcesData, setSourcesData] = useState<any>(null);
   const [streamingSponsoredContent, setStreamingSponsoredContent] = useState<any[]>([]);
@@ -88,8 +137,27 @@ export default function Chat({ chat, onUpdateChat, onDeleteChat, workspaceInstru
   const [errorOverlayText, setErrorOverlayText] = useState('');
   const [errorOverlayShowPro, setErrorOverlayShowPro] = useState(false);
   const [errorOverlayIcon, setErrorOverlayIcon] = useState('warning');
+  const [errorOverlayProStyle, setErrorOverlayProStyle] = useState<'default' | 'pro'>('default');
 
   const [hasProKey, setHasProKey] = useState(false);
+  const [webUnavailable, setWebUnavailable] = useState(false);
+  useEffect(() => {
+    const onUnavailable = () => setWebUnavailable(true);
+    window.addEventListener('webSearchUnavailable', onUnavailable);
+    return () => window.removeEventListener('webSearchUnavailable', onUnavailable);
+  }, []);
+  useEffect(() => { setWebUnavailable(false); }, [chat.id]);
+  const [saveHintDismissed, setSaveHintDismissed] = useState(true);
+  useEffect(() => {
+    storage.settings.get(SAVE_HINT_DISMISSED_KEY)
+      .then(v => setSaveHintDismissed(v === '1'))
+      .catch(() => setSaveHintDismissed(false));
+  }, []);
+  const dismissSaveHint = () => {
+    setSaveHintDismissed(true);
+    storage.settings.set(SAVE_HINT_DISMISSED_KEY, '1').catch(() => {});
+  };
+  const [sectionSponsoredAds, setSectionSponsoredAds] = useState<SponsoredSectionAd[]>([]);
 
   const [showSplitOverlay, setShowSplitOverlay] = useState(false);
   const [splitMessageId, setSplitMessageId] = useState<string | null>(null);
@@ -97,29 +165,24 @@ export default function Chat({ chat, onUpdateChat, onDeleteChat, workspaceInstru
   const [importantNotification, setImportantNotification] = useState<ImportantNotification | null>(null);
   const [showImportantNotification, setShowImportantNotification] = useState(false);
 
-  // Default sponsored content fallback
-  const defaultSponsoredContent = [];
-  //Example:
-  /*
-  const defaultSponsoredContent = [
-   {
-      id: '1',
-      sponsored_title: '',
-      sponsored_desc_1: '',
-      sponsored_desc_2: '',
-      sponsored_notice: 'sponsored',
-      save_text: '',
-      url: 'https://www.example.com',
-      image: '',
-      svg: 'mail',
-      advertiser_name: ""
+  useEffect(() => {
+    if (hasProKey || !SETUP_CONFIG.get_sponsored_content) {
+      setSectionSponsoredAds([]);
+      return;
     }
-  ];
-  */
 
+    let cancelled = false;
+    getPricingV2('chat').then((data) => {
+      const ads = data?.sponsored_section_ads;
+      if (!cancelled && Array.isArray(ads)) {
+        setSectionSponsoredAds(ads as SponsoredSectionAd[]);
+      }
+    });
+    return () => { cancelled = true; };
+  }, [hasProKey]);
 
+  const defaultSponsoredContent = [];
 
-  // Setup keyboard handler
   useEffect(() => {
     setupKeyboardHandler();
     return () => {
@@ -133,7 +196,6 @@ export default function Chat({ chat, onUpdateChat, onDeleteChat, workspaceInstru
         const stored = await storage.settings.get('hideInfoBoxes');
         setInfoboxVisible(stored !== 'true');
       } catch (error) {
-        //console.error('Error loading info boxes visibility:', error);
       }
     };
 
@@ -228,8 +290,8 @@ export default function Chat({ chat, onUpdateChat, onDeleteChat, workspaceInstru
   const handleFreeClick = () => {
      window.dispatchEvent(new CustomEvent('showErrorOverlay', {
         detail: {
-          title: t('free_label_title'),
-          text: t('free_label_text'),
+          title: t('pro_upgrade_title'),
+          text: t('free_label_title'),
           showProButton: true,
           icon: 'upgrade'
         }
@@ -347,7 +409,13 @@ export default function Chat({ chat, onUpdateChat, onDeleteChat, workspaceInstru
         const extraModels = proModelsData.extra_models;
         const extraModelNames = Object.keys(extraModels);
 
-        const xprivoEndpoint = aiSettings.endpoints.find(ep => ep.id === 'default' || ep.name === 'xPrivo');
+        let currentSettings = aiSettings;
+        try {
+          const storedRaw = await storage.settings.get('aiSettings');
+          if (storedRaw) currentSettings = JSON.parse(storedRaw);
+        } catch { }
+
+        const xprivoEndpoint = currentSettings.endpoints.find(ep => ep.id === 'default' || ep.name === 'xPrivo');
 
         if (xprivoEndpoint) {
           const currentXprivoModels = xprivoEndpoint.models.filter(m => m === 'xprivo');
@@ -355,7 +423,11 @@ export default function Chat({ chat, onUpdateChat, onDeleteChat, workspaceInstru
 
           const modelMetadata: Record<string, any> = {};
           extraModelNames.forEach(modelName => {
-            modelMetadata[modelName] = extraModels[modelName];
+            const em = extraModels[modelName];
+            modelMetadata[modelName] = {
+              ...em,
+              audio: em.audio === true,
+            };
           });
 
           const updatedEndpoint = {
@@ -364,16 +436,22 @@ export default function Chat({ chat, onUpdateChat, onDeleteChat, workspaceInstru
             modelMetadata
           };
 
-          const otherEndpoints = aiSettings.endpoints.filter(ep => ep.id !== xprivoEndpoint.id);
+          const otherEndpoints = currentSettings.endpoints.filter(ep => ep.id !== xprivoEndpoint.id);
           const updatedEndpoints = [updatedEndpoint, ...otherEndpoints];
 
-          let selectedModel = aiSettings.selectedModel;
-          if (selectedModel !== 'xprivo' && !extraModelNames.includes(selectedModel)) {
+          let selectedModel = currentSettings.selectedModel;
+          const selectedEndpoint = currentSettings.endpoints.find(ep => ep.models.includes(selectedModel));
+          const isOnDefaultEndpoint = !selectedEndpoint || selectedEndpoint.id === 'default' || selectedEndpoint.name === 'xPrivo';
+          if (isOnDefaultEndpoint && selectedModel !== 'xprivo' && !extraModelNames.includes(selectedModel)) {
             selectedModel = 'xprivo';
           }
 
+          const restored = pickRestoredModel(chatRef.current, updatedEndpoints.flatMap(ep => ep.models.map(id => ({ id, meta: ep.modelMetadata?.[id] }))), selectedModel, await getE2eeModelOptions());
+          if (restored) selectedModel = restored;
+          modelRestoreDone.current = chatRef.current.id;
+
           const updatedSettings = {
-            ...aiSettings,
+            ...currentSettings,
             endpoints: updatedEndpoints,
             selectedModel,
             extraModels
@@ -402,7 +480,7 @@ export default function Chat({ chat, onUpdateChat, onDeleteChat, workspaceInstru
       }
     };
 
-    loadProModels();
+    loadProModels().catch(() => { }).finally(() => setProModelsSettled(true));
   }, []);
   
   useEffect(() => {
@@ -425,7 +503,8 @@ export default function Chat({ chat, onUpdateChat, onDeleteChat, workspaceInstru
     window.addEventListener('showSuggestedPremium', handleShowSuggestedPremium as EventListener);
 
     const handleShowErrorOverlay = (event: CustomEvent) => {
-      const { title, text, showProButton, icon } = event.detail;
+      const { title, text, showProButton, icon, proButtonStyle } = event.detail;
+      setErrorOverlayProStyle(proButtonStyle === 'pro' ? 'pro' : 'default');
       setErrorOverlayTitle(title);
       setErrorOverlayText(text);
       setErrorOverlayShowPro(showProButton || false);
@@ -481,7 +560,6 @@ export default function Chat({ chat, onUpdateChat, onDeleteChat, workspaceInstru
     };
   }, [chat.id, chat, onUpdateChat]);
 
-  // Update chat files and images when files or chat changes
   useEffect(() => {
     const currentChatFiles = Object.fromEntries(
       Object.entries(files).filter(([key]) => key.startsWith(`${chat.id}_file_`))
@@ -543,14 +621,68 @@ export default function Chat({ chat, onUpdateChat, onDeleteChat, workspaceInstru
   }, [chat.messages, streamingMessageId]);
   
 
-  const handleSendMessage = async (content: string, messageFiles: FileReference[] = [], messageImages: ImageReference[] = [], selectedModel: string, requestType: string = 'auto') => {
+  useEffect(() => {
+    if (!proModelsSettled || modelRestoreDone.current === chat.id) return;
+    modelRestoreDone.current = chat.id;
+    (async () => {
+      try {
+        const raw = await storage.settings.get('aiSettings');
+        const current = raw ? JSON.parse(raw) : aiSettings;
+        const target = pickRestoredModel(chatRef.current, current.endpoints.flatMap((ep: any) => ep.models.map((id: string) => ({ id, meta: ep.modelMetadata?.[id] }))), current.selectedModel, await getE2eeModelOptions());
+        if (target && current.selectedModel !== target) saveAISettings({ ...current, selectedModel: target });
+      } catch { }
+    })();
+  }, [proModelsSettled, chat.id]);
+
+  useEffect(() => {
+    const onChange = async () => {
+      if (chatRef.current.messages.length > 0) return;
+      try {
+        const opts = await getE2eeModelOptions();
+        if (!opts.globalE2ee) return;
+        const raw = await storage.settings.get('aiSettings');
+        if (!raw) return;
+        const current = JSON.parse(raw);
+        const target = pickRestoredModel(chatRef.current, current.endpoints.flatMap((ep: any) => ep.models.map((id: string) => ({ id, meta: ep.modelMetadata?.[id] }))), current.selectedModel, opts);
+        if (target && current.selectedModel !== target) saveAISettings({ ...current, selectedModel: target });
+      } catch { }
+    };
+    window.addEventListener('globalE2EEChanged', onChange);
+    window.addEventListener('teamPolicyChanged', onChange);
+    return () => { window.removeEventListener('globalE2EEChanged', onChange); window.removeEventListener('teamPolicyChanged', onChange); };
+  }, []);
+
+  const teamEuOnly = useTeamPolicy().euOnly;
+  useEffect(() => {
+    if (!teamEuOnly) return;
+    const models = aiSettings.endpoints.flatMap(ep => ep.models.map(id => ({ id, meta: ep.modelMetadata?.[id] as any })));
+    const current = models.find(m => m.id === aiSettings.selectedModel);
+    if (!current || current.meta?.is_eu_sovereign !== false) return;
+    const ok = models.find(m => m.id === 'xprivo' && m.meta?.is_eu_sovereign !== false) ?? models.find(m => !m.meta?.model_type && m.meta?.is_eu_sovereign !== false);
+    if (ok) saveAISettings({ ...aiSettings, selectedModel: ok.id });
+  }, [teamEuOnly, aiSettings.selectedModel, aiSettings.endpoints]);
+
+  const teamE2eeOnly = useTeamE2eeOnly();
+  useEffect(() => {
+    if (!teamE2eeOnly) return;
+    const models = aiSettings.endpoints.flatMap(ep => ep.models.map(id => ({ id, meta: ep.modelMetadata?.[id] as any })));
+    const isPriv = (m: { meta?: any }) => m.meta?.is_private_mode === true && m.meta?.provider !== 'xp_e2ee' && !m.meta?.model_type;
+    const current = models.find(m => m.id === aiSettings.selectedModel);
+    if (current && isPriv(current)) return;
+    const first = models.find(isPriv);
+    if (first) saveAISettings({ ...aiSettings, selectedModel: first.id });
+  }, [teamE2eeOnly, aiSettings.selectedModel, aiSettings.endpoints]);
+
+  const handleSendMessage = async (content: string, messageFiles: FileReference[] = [], messageImages: ImageReference[] = [], messageAudio: AudioReference | null = null, selectedModel: string, requestType: string = 'auto') => {
+    setWebUnavailable(false);
     setStreamingSponsoredContent([]);
     setShowSuggestedPremium(false);
 
     const csrfManager = CSRFManager.getInstance();
     await csrfManager.refreshToken();
 
-    if (!content.trim()) return;
+    if (!content.trim() && !messageAudio) return;
+    if (isContextBlocked) return;
 
     const stored = localStorage.getItem('aiSettings');
     let currentAISettings = aiSettings;
@@ -569,6 +701,12 @@ export default function Chat({ chat, onUpdateChat, onDeleteChat, workspaceInstru
 
     if (!modelEndpoint) {
       console.error('No endpoint found for model:', selectedModel);
+      return;
+    }
+
+    const privateGate = resolvePrivateModel(modelEndpoint.modelMetadata?.[selectedModel]);
+    if (privateGate?.needsPro && !hasProKey) {
+      window.dispatchEvent(new CustomEvent('showErrorOverlay', { detail: { title: t('errorOverlay_proModel_title'), text: t('errorOverlay_proModel_text'), showProButton: false, icon: 'zap' } }));
       return;
     }
 
@@ -598,21 +736,27 @@ export default function Chat({ chat, onUpdateChat, onDeleteChat, workspaceInstru
       role: 'user',
       timestamp: new Date(),
       files: messageFiles,
-      images: messageImages
+      images: messageImages,
+      audio: messageAudio || undefined,
+      isAudioMessage: !!(messageAudio && !content.trim())
     };
 
-    const updatedMessages = [...chat.messages, userMessage];
+    let updatedMessages = [...chat.messages, userMessage];
 
     let updatedChat = {
       ...chat,
       messages: updatedMessages,
+      lastModel: selectedModel,
+      lastModelPrivate: !!privateGate && privateGate.provider !== 'xp_e2ee',
+      ...(privateGate && privateGate.provider !== 'xp_e2ee' && { usedPrivateMode: true }),
       updatedAt: new Date()
     };
 
-    if (updatedMessages.length === 1 && userMessage.role === 'user') {
-      const isDefaultTitle = ['New Chat', 'Nouveau Chat', 'Neuer Chat'].includes(chat.title);
+   if (updatedMessages.length === 1 && userMessage.role === 'user') {
+      const isDefaultTitle = ['New Chat', 'Nouveau Chat', 'Neuer Chat', t('chat_new_chat')].includes(chat.title);
       if (isDefaultTitle) {
-        const newTitle = content.slice(0, 50) + (content.length > 50 ? '...' : '');
+        const titleBase = content.trim() || (messageAudio ? t('chat_voice_message') : t('chat_new_chat'));
+        const newTitle = titleBase.slice(0, 50) + (titleBase.length > 50 ? '...' : '');
         updatedChat.title = newTitle;
         setCurrentChatTitle(newTitle);
       }
@@ -626,42 +770,144 @@ export default function Chat({ chat, onUpdateChat, onDeleteChat, workspaceInstru
     if (mentions) {
       for (const mention of mentions) {
         const itemName = mention.substring(1);
-        if (availableFiles[itemName] || availableImages[itemName]) {
+        if (availableFiles[itemName]) {
           hasMentionedAttachments = true;
           break;
         }
       }
     }
 
-    const useWeb = isSafeWebSearchEnabled && safeWebSearchActive && !hasMentionedAttachments;
-    await handleRegularMessage(updatedMessages, selectedModel, modelEndpoint, 'auto', updatedChat, useWeb);
+    const useWeb = isSafeWebSearchEnabled && safeWebSearchActive && (!hasMentionedAttachments || !!resolvePrivateModel(modelEndpoint.modelMetadata?.[selectedModel]));
+    await handleRegularMessage(updatedMessages, selectedModel, modelEndpoint, requestType, updatedChat, useWeb);
   };
   
 
   const handleRegularMessage = async (
-    updatedMessages: Message[],
+    inputMessages: Message[],
     selectedModel: string,
     modelEndpoint: any,
     requestType: string,
     updatedChat: ChatType,
     useWeb: boolean = false
   ) => {
+    let updatedMessages = inputMessages;
+
+    const selectedModelMeta = modelEndpoint.modelMetadata?.[selectedModel];
+    if (selectedModelMeta?.can_use_web === false) useWeb = false;
+    const privateInfo = resolvePrivateModel(selectedModelMeta);
+    const xpV2 = privateInfo?.provider === 'xp_e2ee' && privateInfo.transport === 'v2';
+    updatedChat = {
+      ...updatedChat,
+      lastModel: selectedModel,
+      lastModelPrivate: !!privateInfo && privateInfo.provider !== 'xp_e2ee',
+      ...(privateInfo && privateInfo.provider !== 'xp_e2ee' && { usedPrivateMode: true }),
+    };
+    const teamPol = await getTeamPolicy();
+    if (!teamPol.webSearch) { useWeb = false; requestType = 'off'; }
+    else if (!teamPol.deepSearch && requestType === 'deep') requestType = 'normal';
+    let privateWeb: { decision: any; lang: string; mode: 'auto' | 'normal' | 'deep'; location?: string } | undefined;
+    if (privateInfo && !xpV2 && useWeb) {
+      const decision = await getServiceModel('decision');
+      if (decision) {
+        let webMode: 'auto' | 'normal' | 'deep' = 'auto';
+        try {
+          const stored = await storage.settings.get('requestType');
+          const picked = stored || requestType;
+          if (picked === 'auto' || picked === 'normal' || picked === 'deep') webMode = (picked === 'deep' && !teamPol.deepSearch) ? 'normal' : picked;
+        } catch { }
+        const locNow = await getActiveLocation(webMode === 'deep' ? 'deep' : 'web');
+        privateWeb = { decision, lang: languageToUse, mode: webMode, ...(locNow && { location: locationLabel(locNow) }) };
+      } else {
+        useWeb = false;
+      }
+    }
+
     const shouldIncludeRequestType = modelEndpoint.enableWebSearch || false;
     const finalRequestType = shouldIncludeRequestType ? requestType : undefined;
 
     setIsLoading(true);
     setIsAssemblingResults(false);
+    setStreamingSearchSteps([]);
+    streamingSearchStepsRef.current = [];
     streamingSearchResultsRef.current = null;
+    streamingCitationSourcesRef.current = [];
+    let recalledRefs: ImageReference[] = [];
+    let privateRecall: PrivateRecall | undefined;
+    let decidedFiles: string[] | undefined;
+    setRecallImages([]);
+    setRecallDocCandidates([]);
+    setRecalledDocs([]);
+    setIsRecallingImages(false);
+    const recallPack = (IMAGE_RECALL_ENABLED || DOC_CONTEXT_ENABLED)
+      ? collectRecallCandidates(updatedMessages, availableImages, {
+          includeImages: IMAGE_RECALL_ENABLED && modelAcceptsImages(selectedModel),
+          files: DOC_CONTEXT_ENABLED ? files : undefined,
+          chatId: chat.id,
+        })
+      : null;
+    if (recallPack) {
+      const imgCands = recallPack.candidates.filter(c => c.kind === 'image');
+      const fileCands = recallPack.candidates.filter(c => c.kind === 'file');
+      const chosen = (ids: number[]) => ({
+        images: imgCands.filter(c => ids.includes(c.id)).map(c => c.image!),
+        files: fileCands.filter(c => ids.includes(c.id)).map(c => c.name),
+      });
+      if (!privateInfo) {
+        if (/^https:\/\/www\.xprivo\.com\//.test(modelEndpoint.url)) {
+          setRecallImages(imgCands.map(c => c.image!));
+          setRecallDocCandidates(fileCands.map(c => c.name));
+          setIsRecallingImages(true);
+          const r = await requestAttachmentRecall(recallPack.input, modelEndpoint.authorization);
+          if (r.ok) {
+            const ch = chosen(r.ids);
+            recalledRefs = ch.images;
+            decidedFiles = ch.files;
+            setRecalledDocs(ch.files);
+          }
+          setRecallImages(recalledRefs);
+          setRecallDocCandidates([]);
+          setIsRecallingImages(false);
+        }
+      } else {
+        const recallDecision = privateWeb?.decision ?? await getServiceModel('decision');
+        if (recallDecision) {
+          setRecallImages(imgCands.map(c => c.image!));
+          setRecallDocCandidates(fileCands.map(c => c.name));
+          setIsRecallingImages(true);
+          privateRecall = {
+            decision: recallDecision,
+            input: recallPack.input,
+            images: Object.fromEntries(imgCands.map(c => [c.id, c.image!.content])),
+            files: Object.fromEntries(fileCands.map(c => [c.id, c.name])),
+            onResult: (ids) => {
+              const ch = chosen(ids);
+              setRecallImages(ch.images);
+              setRecalledDocs(ch.files);
+              setRecallDocCandidates([]);
+              setIsRecallingImages(false);
+            },
+          };
+        }
+      }
+    }
+    if (useWeb && !privateInfo && DOC_CONTEXT_ENABLED) {
+      const docsHere = planDocuments({ messages: messagesForModel(updatedChat, updatedMessages), files, chatId: chat.id, isPrivate: false, decided: decidedFiles });
+      if (docsHere.uses.length > 0) useWeb = false;
+    }
+    const recallLastUserId = [...updatedMessages].reverse().find(m => m.role === 'user')?.id;
+
     if (useWeb) {
+      let modeNow: string = privateWeb?.mode ?? requestType;
+      try { const stored = await storage.settings.get('requestType'); if (stored) modeNow = privateWeb?.mode ?? stored; } catch { }
+      setSearchDeciding(modeNow === 'auto');
       setIsSearching(true);
       setSearchKeywords('');
       setSearchResults(null);
     }
     const apiMessages: APIMessage[] = [];
+    let imagesDropped = false;
 
     const systemParts = [];
-
-    //systemParts.push('When writing mathematical expressions, always use LaTeX notation with proper delimiters: use \\( ... \\) for inline math and \\[ ... \\] for block/display math. For example: \\( a_n = ar^{n} \\) or \\[ S = \\sum_{n=0}^{\\infty} ar^n = \\frac{a}{1-r} \\]');
 
     if (useCurrentDate) {
      const today = new Date();
@@ -689,16 +935,59 @@ export default function Chat({ chat, onUpdateChat, onDeleteChat, workspaceInstru
       systemParts.push(chat.systemPrompt);
     }
 
+    const useCompressedContext = hasValidCompressedContext({ ...updatedChat, messages: updatedMessages });
+    if (useCompressedContext) {
+      systemParts.push(contextSystemPart(updatedChat.compressedContext!.trim()));
+    }
+
+    const lastUserText = [...updatedMessages].reverse().find(m => m.role === 'user')?.content || '';
+    const memoryPart = await buildMemorySystemPart({ isPrivate: !!privateInfo, hasPro: hasProKey, query: lastUserText });
+    if (memoryPart) systemParts.push(memoryPart);
+    const activeLocation = await getActiveLocation('chat');
+    const locationPart = locationSystemPart(activeLocation);
+    if (locationPart) systemParts.push(locationPart);
+
     const systemPrompt = systemParts.join('\n\n');
     if (systemPrompt) {
       apiMessages.push({ role: 'system', content: systemPrompt });
     }
 
-    updatedMessages.forEach(msg => {
+    const modelMessages = messagesForModel(updatedChat, updatedMessages);
+    const docBase = { messages: modelMessages, files, chatId: chat.id, isPrivate: !!privateInfo, systemChars: systemPrompt.length };
+    const prepared = DOC_CONTEXT_ENABLED
+      ? await prepareLongDocs({ ...docBase, decided: decidedFiles }, { allowAi: !privateInfo && /^https:\/\/www\.xprivo\.com\//.test(modelEndpoint.url), authorization: modelEndpoint.authorization })
+      : { maps: {}, routes: {} };
+    const planFor = (decided?: string[], routes?: Record<string, AiRoute>) => planDocuments({ ...docBase, decided, maps: prepared.maps, routes: routes ?? prepared.routes });
+    let docUses: DocUse[] = [];
+    if (privateInfo && !xpV2 && prepared.route?.docs.length) {
+      const routeDecision = privateRecall?.decision ?? privateWeb?.decision ?? await getServiceModel('decision');
+      if (routeDecision) {
+        if (!privateRecall) {
+          const lastUserText = (modelMessages[modelMessages.length - 1]?.content || '').toString();
+          privateRecall = {
+            decision: routeDecision,
+            input: recallPack?.input ?? { question: lastUserText.replace(/\s+/g, ' ').trim().slice(0, 700), history: [], candidates: [] },
+            images: {},
+            files: {},
+            onResult: () => {},
+          };
+        }
+        privateRecall.route = { docs: prepared.route.docs };
+      }
+    }
+    if (privateRecall) {
+      privateRecall.fallbackFiles = planFor(undefined).recalled;
+      privateRecall.buildDocBlock = (names, routes) => { const p = planFor(names, routes); docUses = p.uses; return p.block; };
+    }
+    const docPlan = privateRecall ? EMPTY_DOC_PLAN : planFor(decidedFiles);
+    docUses = docPlan.uses;
+    if (!privateRecall) setRecalledDocs(docPlan.recalled);
+
+    modelMessages.forEach(msg => {
       if (msg.role === 'user') {
         let processedContent = msg.content;
         const mentions = msg.content.match(/@(\w+)/g);
-        if (mentions) {
+        if (mentions && !DOC_CONTEXT_ENABLED) {
           let appendContent = '';
           mentions.forEach(mention => {
             const itemName = mention.slice(1);
@@ -711,46 +1000,113 @@ export default function Chat({ chat, onUpdateChat, onDeleteChat, workspaceInstru
           if (appendContent) processedContent += appendContent;
         }
 
-        const hasAttachedImages = msg.images && msg.images.length > 0;
-        const mentionedImageNames = mentions?.map(m => m.slice(1)).filter(name => availableImages[name]) || [];
-        const hasImages = hasAttachedImages || mentionedImageNames.length > 0;
+        const imagesAllowed = modelAcceptsImages(selectedModel);
+        const hasAttachedImages = imagesAllowed && msg.images && msg.images.length > 0;
+        const mentionedImageNames = imagesAllowed ? (mentions?.map(m => m.slice(1)).filter(name => availableImages[name]) || []) : [];
+        const recalledHere = (!privateInfo && msg.id === recallLastUserId) ? recalledRefs : [];
+        const hasImages = hasAttachedImages || mentionedImageNames.length > 0 || recalledHere.length > 0;
+        if (!imagesAllowed && ((msg.images && msg.images.length > 0) || mentions?.some(m => availableImages[m.slice(1)]))) imagesDropped = true;
 
         if (hasImages) {
-          const contentArray: Array<{ type: 'text' | 'image_url'; text?: string; image_url?: { url: string }; }> = [{ type: 'text', text: processedContent }];
+          const contentArray: Array<{ type: 'text' | 'image_url' | 'input_audio'; text?: string; image_url?: { url: string }; input_audio?: { data: string; format: string }; }> = [{ type: 'text', text: processedContent }];
           if (msg.images) msg.images.forEach(image => contentArray.push({ type: 'image_url', image_url: { url: image.content } }));
+          recalledHere.forEach(image => contentArray.push({ type: 'image_url', image_url: { url: image.content } }));
           mentionedImageNames.forEach(imageName => {
             const imageRef = availableImages[imageName];
             if (imageRef) contentArray.push({ type: 'image_url', image_url: { url: imageRef.content } });
           });
+          if (msg.audio) contentArray.push({ type: 'input_audio', input_audio: { data: msg.audio.content, format: msg.audio.format } });
+          apiMessages.push({ role: msg.role, content: contentArray });
+        } else if (msg.audio) {
+          const contentArray: Array<any> = [{ type: 'text', text: processedContent }];
+          contentArray.push({ type: 'input_audio', input_audio: { data: msg.audio.content, format: msg.audio.format } });
           apiMessages.push({ role: msg.role, content: contentArray });
         } else {
           apiMessages.push({ role: msg.role, content: processedContent });
         }
       } else {
-        apiMessages.push({ role: msg.role, content: msg.content });
+        const msgToSend: any = { role: msg.role, content: msg.role === 'assistant' && msg.userEdited ? collapseBlankLines(msg.content) : msg.content };
+        if (msg.role === 'assistant' && msg.thoughtSignature) {
+          msgToSend.thought_signature = msg.thoughtSignature;
+        }
+        apiMessages.push(msgToSend);
       }
     });
+    injectDocBlock(apiMessages, docPlan.block);
+
+    if (imagesDropped) showNoImagesNotice();
+
+    let extraBodyObj: any = {};
+    if (updatedChat.extraBody) {
+      try { extraBodyObj = JSON.parse(updatedChat.extraBody); } catch(e) {}
+    }
+    const reasoningEffort = extraBodyObj.reasoning_effort;
+    const { reasoning_effort: _re, ...extraBodyWithoutReasoning } = extraBodyObj;
+    const isApiModel = modelEndpoint.url === 'https://api.xprivo.com/v1/chat/completions';
+    if (/^https:\/\/(www|api)\.xprivo\.com\/v1\/chat\/completions/.test(modelEndpoint.url) && !('url_context' in extraBodyWithoutReasoning)) {
+      extraBodyWithoutReasoning.url_context = [];
+    }
+
+    let searchLocation: Awaited<ReturnType<typeof getActiveLocation>> = null;
+    if (useWeb && (!privateInfo || xpV2)) {
+      let locMode: string = requestType;
+      try { const stored = await storage.settings.get('requestType'); if (stored) locMode = stored; } catch { }
+      searchLocation = await getActiveLocation(locMode === 'deep' ? 'deep' : 'web');
+    }
+
+    if (!useWeb && (!privateInfo || xpV2) && !isApiModel && 'web_search' in extraBodyWithoutReasoning) extraBodyWithoutReasoning.web_search = 'off';
 
     const apiRequest: any = {
       messages: apiMessages,
-      model: selectedModel,
+      model: xpV2 ? privateInfo!.finalModelName : selectedModel,
       endpoint: modelEndpoint.url,
       authorization: modelEndpoint.authorization,
-      ...(finalRequestType && { request_type: finalRequestType }),
+      ...(xpV2 && { xp: true }),
+      ...(xpV2 ? { reasoning_effort: effectiveReasoning(privateInfo!, reasoningEffort) } : (reasoningEffort && reasoningEffort !== 'off' && { reasoning_effort: reasoningEffort })),
+      extra_body: Object.keys(extraBodyWithoutReasoning).length > 0 ? extraBodyWithoutReasoning : undefined,
+      ...(finalRequestType && !isApiModel && (useWeb || !!privateInfo) && { request_type: finalRequestType }),
       ...(SETUP_CONFIG.add_ads_token && { ads_token: adsToken }),
       ...(SETUP_CONFIG.add_chat_language && { chat_language: languageToUse }),
       use_web: useWeb ? 'on' : 'off',
+      ...(searchLocation && { user_location: searchLocation }),
+      ...(privateInfo && !xpV2 && {
+        private: {
+          finalModelName: privateInfo.finalModelName,
+          reasoning: effectiveReasoning(privateInfo, reasoningEffort),
+          sysPrompt: privateInfo.sysPrompt,
+          web: privateWeb,
+          urlContext: Array.isArray(extraBodyObj.url_context) ? extraBodyObj.url_context.filter((u: unknown) => typeof u === 'string') : undefined,
+          recall: privateRecall,
+          attachedDocs: [...new Set([...[...((modelMessages[modelMessages.length - 1]?.content || '').matchAll(/@(\w+)/g))].map(x => x[1]), ...(decidedFiles ?? [])])].filter(n => !!files[`${chat.id}_file_${n}`]),
+        },
+      }),
     };
 
-    const chatTemperature = chat.temperature ?? 0.2;
+    const chatTemperature = updatedChat.temperature ?? 0.2;
     if (chatTemperature >= 0 && chatTemperature <= 2) {
       apiRequest.temperature = chatTemperature;
+    }
+    if (updatedChat.maxTokens !== undefined && updatedChat.maxTokens > 0) {
+      apiRequest.max_tokens = updatedChat.maxTokens;
+    }
+    apiRequest.stream = updatedChat.stream ?? true;
+    if (updatedChat.jsonOutput) {
+      apiRequest.stream = false;
+      apiRequest.response_format = { type: "json_object" };
+      if (updatedChat.jsonSchema && updatedChat.jsonSchema.trim()) {
+        try {
+          apiRequest.response_format = { type: "json_schema", json_schema: { name: "custom_schema", strict: true, schema: JSON.parse(updatedChat.jsonSchema) } };
+        } catch (e) {}
+      }
     }
 
     const streamingId = (Date.now() + 1).toString();
     setStreamingMessageId(streamingId);
     setStreamingMessage('');
     streamingMessageRef.current = '';
+    streamingThoughtSignatureRef.current = '';
+    streamingCo2Ref.current = 0;
+    streamingProtectedDataRef.current = 0;
 
     abortControllerRef.current = new AbortController();
     const signal = abortControllerRef.current.signal;
@@ -766,8 +1122,8 @@ export default function Chat({ chat, onUpdateChat, onDeleteChat, workspaceInstru
       (adstoken) => setAdsToken(adstoken),
       (adstitle) => setStreamingSponsoredContentTitle(adstitle),
       (ads) => setStreamingSponsoredContent(ads),
-      (error) => {
-        setIsLoading(false);
+      (error, detail) => {
+        setIsLoading(false); setIsRecallingImages(false);
         setIsSearching(false);
         setIsAssemblingResults(false);
         setStreamingMessage('');
@@ -776,18 +1132,44 @@ export default function Chat({ chat, onUpdateChat, onDeleteChat, workspaceInstru
         setStreamingSponsoredContent([]);
         abortControllerRef.current = null;
 
-        console.error("An error occurred:", error);
+        // console.error("An error occurred:", error); | V5
 
-        const errorMessage: Message = { id: streamingId, content: t('errorTryAgain'), role: 'assistant', timestamp: new Date(), isError: true };
+        if (error === 'context_too_big') {
+          const warning: Message = {
+            id: streamingId,
+            content: t('contextLimit_title'),
+            role: 'assistant',
+            timestamp: new Date(),
+            contextLimit: true,
+            contextLimitModel: selectedModel,
+          };
+          failedCompressions.delete(chat.id);
+          onUpdateChat({ ...updatedChat, messages: [...updatedMessages, warning], updatedAt: new Date() });
+          return;
+        }
+
+        const baseText = t('errorTryAgain');
+        const errorContent = isApiModel && detail ? `**Error:** ${detail}` : baseText;
+        const errorMessage: Message = { id: streamingId, content: errorContent, role: 'assistant', timestamp: new Date(), isError: true };
         onUpdateChat({ ...updatedChat, messages: [...updatedMessages, errorMessage], updatedAt: new Date() });
       },
       () => {
-        setIsLoading(false);
+        setIsLoading(false); setIsRecallingImages(false);
         setIsSearching(false);
         setIsAssemblingResults(false);
         const finalContent = streamingMessageRef.current;
         if (finalContent && finalContent.trim()) {
-          const assistantMessage: Message = { id: streamingId, content: finalContent, role: 'assistant', timestamp: new Date() };
+          const sig = streamingThoughtSignatureRef.current || undefined;
+          const citations = streamingCitationSourcesRef.current.length > 0 ? streamingCitationSourcesRef.current : undefined;
+          const stepsSnapshot = streamingSearchStepsRef.current;
+          const deepSteps = stepsSnapshot.length > 0 ? stepsSnapshot : undefined;
+          const co2Saved = streamingCo2Ref.current || undefined;
+          if (co2Saved && co2Saved > 0) addCo2Saved(co2Saved);
+          const protectedData = streamingProtectedDataRef.current || undefined;
+          if (protectedData && protectedData > 0) addProtectedData(protectedData);
+          const smallModel = streamingSmallModelRef.current || undefined;
+          if (smallModel) { window.dispatchEvent(new CustomEvent('smallModelDetected')); }
+          const assistantMessage: Message = { id: streamingId, content: finalContent, role: 'assistant', timestamp: new Date(), model: selectedModel, ...(privateInfo && privateInfo.provider !== 'xp_e2ee' && { privateMode: true }), ...(docUses.length > 0 && { docsUsed: docUses }), ...(sig && { thoughtSignature: sig }), ...(citations && { citationSources: citations }), ...(deepSteps && { deepSearchSteps: deepSteps }), ...(co2Saved && { co2Saved }), ...(smallModel && { smallModel }) };
           let baseMessages = updatedMessages;
           const searchRef = streamingSearchResultsRef.current;
           if (searchRef && searchRef.lastUserMsgIndex !== -1) {
@@ -801,14 +1183,29 @@ export default function Chat({ chat, onUpdateChat, onDeleteChat, workspaceInstru
           const finalUpdatedChat = { ...updatedChat, messages: [...baseMessages, assistantMessage], updatedAt: new Date() };
           setStreamingMessage('');
           streamingMessageRef.current = '';
+          streamingThoughtSignatureRef.current = '';
           setStreamingMessageId(null);
+          setStreamingSearchSteps([]);
+          streamingSearchStepsRef.current = [];
           streamingSearchResultsRef.current = null;
+          streamingCitationSourcesRef.current = [];
           onUpdateChat(finalUpdatedChat);
+          if (hasProKey && memoryUpdateDue(finalUpdatedChat)) {
+            updateMemoryFromChat({ chat: finalUpdatedChat, isPrivate: !!privateInfo, hasPro: hasProKey, endpoint: modelEndpoint }).then(res => {
+              if (res && 'memoryUserCount' in res && res.memoryUserCount !== undefined && chatRef.current.id === finalUpdatedChat.id) {
+                onUpdateChat({ ...chatRef.current, memoryUserCount: res.memoryUserCount });
+              }
+            }).catch(() => {});
+          }
         } else {
           setStreamingMessage('');
           streamingMessageRef.current = '';
+          streamingThoughtSignatureRef.current = '';
           setStreamingMessageId(null);
+          setStreamingSearchSteps([]);
+          streamingSearchStepsRef.current = [];
           streamingSearchResultsRef.current = null;
+          streamingCitationSourcesRef.current = [];
         }
         abortControllerRef.current = null;
       },
@@ -824,9 +1221,25 @@ export default function Chat({ chat, onUpdateChat, onDeleteChat, workspaceInstru
         const serpData: SearchResults = {
           success: true,
           content: '',
-          serp: results
+          serp: results.map(r => ({
+            position: 0,
+            title: r.title,
+            link: r.link,
+            redirect_link: r.link,
+            favicon: r.favicon || '',
+            snippet: r.snippet,
+            snippet_highlighted_words: [],
+            source: ''
+          }))
         };
         setSearchResults(serpData);
+        streamingCitationSourcesRef.current = results.map((r: any, i: number) => ({
+          index: i + 1,
+          title: r.title || '',
+          link: r.link || '',
+          snippet: r.snippet || '',
+          favicon: r.favicon || '',
+        }));
         const lastUserMsgIndex = updatedMessages.map(m => m.role).lastIndexOf('user');
         streamingSearchResultsRef.current = { results: serpData, lastUserMsgIndex };
         if (lastUserMsgIndex !== -1) {
@@ -839,7 +1252,39 @@ export default function Chat({ chat, onUpdateChat, onDeleteChat, workspaceInstru
           const chatWithSearch = { ...updatedChat, messages: updatedMessagesWithSearch, updatedAt: new Date() };
           onUpdateChat(chatWithSearch);
         }
-      }
+      },
+      (sig) => { streamingThoughtSignatureRef.current = sig; },
+      (transcript) => {
+        const lastUserMsgIndex = updatedMessages.map(m => m.role).lastIndexOf('user');
+        if (lastUserMsgIndex !== -1) {
+          const userMsg = updatedMessages[lastUserMsgIndex];
+          const updatedMsg = { ...userMsg, content: transcript, isAudioMessage: false };
+          const newMessages = [
+            ...updatedMessages.slice(0, lastUserMsgIndex),
+            updatedMsg,
+            ...updatedMessages.slice(lastUserMsgIndex + 1)
+          ];
+          updatedMessages = newMessages;
+          onUpdateChat({ ...updatedChat, messages: newMessages, updatedAt: new Date() });
+        }
+      },
+      (stepData) => {
+        setStreamingSearchSteps(prev => {
+          const existing = prev.findIndex(s => s.step === stepData.step);
+          let next: Array<{ step: number; query: string; results: any[] }>;
+          if (existing !== -1) {
+            next = [...prev];
+            next[existing] = stepData;
+          } else {
+            next = [...prev, stepData];
+          }
+          streamingSearchStepsRef.current = next;
+          return next;
+        });
+      },
+      (co2Saved) => { streamingCo2Ref.current = co2Saved; },
+      (protectedDataKb) => { streamingProtectedDataRef.current = protectedDataKb; },
+      (smallModel) => { streamingSmallModelRef.current = smallModel; }
     );
   };
 
@@ -868,10 +1313,9 @@ export default function Chat({ chat, onUpdateChat, onDeleteChat, workspaceInstru
     setIsLoading(true);
     
     const apiMessages: APIMessage[] = [];
+    let imagesDropped = false;
 
     const systemParts = [];
-
-    //systemParts.push('When writing mathematical expressions, always use LaTeX notation with proper delimiters: use \\( ... \\) for inline math and \\[ ... \\] for block/display math. For example: \\( a_n = ar^{n} \\) or \\[ S = \\sum_{n=0}^{\\infty} ar^n = \\frac{a}{1-r} \\]');
 
     if (useCurrentDate) {
       const today = new Date();
@@ -902,11 +1346,14 @@ export default function Chat({ chat, onUpdateChat, onDeleteChat, workspaceInstru
     const systemPrompt = systemParts.join('\n\n');
     if (systemPrompt) apiMessages.push({ role: 'system', content: systemPrompt });
 
+    const isoDocPlan = planDocuments({ messages: newMessagesArray, files, chatId: chat.id, isPrivate: false, systemChars: systemPrompt.length });
+    setRecalledDocs(isoDocPlan.recalled);
+
     newMessagesArray.forEach(msg => {
       if (msg.role === 'user') {
         let processedContent = msg.content;
         const mentions = msg.content.match(/@(\w+)/g);
-        if (mentions) {
+        if (mentions && !DOC_CONTEXT_ENABLED) {
           let appendContent = '';
           mentions.forEach(mention => {
             const itemName = mention.slice(1);
@@ -917,25 +1364,46 @@ export default function Chat({ chat, onUpdateChat, onDeleteChat, workspaceInstru
           if (appendContent) processedContent += appendContent;
         }
 
-        const hasAttachedImages = msg.images && msg.images.length > 0;
-        const mentionedImageNames = mentions?.map(m => m.slice(1)).filter(name => availableImages[name]) || [];
+        const imagesAllowed = modelAcceptsImages(modelToUse);
+        const hasAttachedImages = imagesAllowed && msg.images && msg.images.length > 0;
+        const mentionedImageNames = imagesAllowed ? (mentions?.map(m => m.slice(1)).filter(name => availableImages[name]) || []) : [];
         const hasImages = hasAttachedImages || mentionedImageNames.length > 0;
+        if (!imagesAllowed && ((msg.images && msg.images.length > 0) || mentions?.some(m => availableImages[m.slice(1)]))) imagesDropped = true;
 
         if (hasImages) {
-          const contentArray: Array<{ type: 'text' | 'image_url'; text?: string; image_url?: { url: string }; }> = [{ type: 'text', text: processedContent }];
+          const contentArray: Array<{ type: 'text' | 'image_url' | 'input_audio'; text?: string; image_url?: { url: string }; input_audio?: { data: string, format: string } }> = [{ type: 'text', text: processedContent }];
           if (msg.images) msg.images.forEach(image => contentArray.push({ type: 'image_url', image_url: { url: image.content } }));
           mentionedImageNames.forEach(imageName => {
             const imageRef = availableImages[imageName];
             if (imageRef) contentArray.push({ type: 'image_url', image_url: { url: imageRef.content } });
           });
+          if (msg.audio) contentArray.push({ type: 'input_audio', input_audio: { data: msg.audio.content, format: msg.audio.format } });
+          apiMessages.push({ role: msg.role, content: contentArray });
+        } else if (msg.audio) {
+          const contentArray: Array<any> = [{ type: 'text', text: processedContent }];
+          contentArray.push({ type: 'input_audio', input_audio: { data: msg.audio.content, format: msg.audio.format } });
           apiMessages.push({ role: msg.role, content: contentArray });
         } else {
           apiMessages.push({ role: msg.role, content: processedContent });
         }
       } else {
-        apiMessages.push({ role: msg.role, content: msg.content });
+        const msgToSend: any = { role: msg.role, content: msg.role === 'assistant' && msg.userEdited ? collapseBlankLines(msg.content) : msg.content };
+        if (msg.role === 'assistant' && msg.thoughtSignature) {
+          msgToSend.thought_signature = msg.thoughtSignature;
+        }
+        apiMessages.push(msgToSend);
       }
     });
+    injectDocBlock(apiMessages, isoDocPlan.block);
+
+    if (imagesDropped) showNoImagesNotice();
+
+    let extraBodyObj: any = {};
+    if (chat.extraBody) {
+      try { extraBodyObj = JSON.parse(chat.extraBody); } catch(e) {}
+    }
+    const reasoningEffort = extraBodyObj.reasoning_effort;
+    const { reasoning_effort: _re2, ...extraBodyWithoutReasoning } = extraBodyObj;
 
     const apiRequest: any = {
       messages: apiMessages,
@@ -943,16 +1411,35 @@ export default function Chat({ chat, onUpdateChat, onDeleteChat, workspaceInstru
       temperature: chat.temperature ?? 0.2,
       endpoint: modelEndpoint.url,
       authorization: modelEndpoint.authorization,
+      ...(reasoningEffort && reasoningEffort !== 'off' && { reasoning_effort: reasoningEffort }),
+      extra_body: Object.keys(extraBodyWithoutReasoning).length > 0 ? extraBodyWithoutReasoning : undefined,
       ...(finalRequestType && { request_type: finalRequestType }),
       ...(SETUP_CONFIG.add_ads_token && { ads_token: adsToken }),
       ...(SETUP_CONFIG.add_chat_language && { chat_language: languageToUse }),
       use_web: 'off',
     };
+    if (chat.maxTokens !== undefined && chat.maxTokens > 0) {
+      apiRequest.max_tokens = chat.maxTokens;
+    }
+    apiRequest.stream = chat.stream ?? true;
+    if (chat.jsonOutput) {
+      apiRequest.stream = false;
+      apiRequest.response_format = { type: "json_object" };
+      if (chat.jsonSchema && chat.jsonSchema.trim()) {
+        try {
+          apiRequest.response_format = { type: "json_schema", json_schema: { name: "custom_schema", strict: true, schema: JSON.parse(chat.jsonSchema) } };
+        } catch (e) {}
+      }
+    }
 
     const streamingId = (Date.now() + 1).toString();
     setStreamingMessageId(streamingId);
     setStreamingMessage('');
     streamingMessageRef.current = '';
+    streamingThoughtSignatureRef.current = '';
+    streamingCo2Ref.current = 0;
+    streamingProtectedDataRef.current = 0;
+    streamingSmallModelRef.current = false;
 
     abortControllerRef.current = new AbortController();
     const signal = abortControllerRef.current.signal;
@@ -966,66 +1453,90 @@ export default function Chat({ chat, onUpdateChat, onDeleteChat, workspaceInstru
       (adstoken) => { setAdsToken(adstoken); },
       (sponsoredAdsTitle) => { setStreamingSponsoredContentTitle(sponsoredAdsTitle); },
       (sponsoredAds) => { setStreamingSponsoredContent(sponsoredAds); },
-      (error) => {
-        setIsLoading(false);
+      (_error, detail) => {
+        setIsLoading(false); setIsRecallingImages(false);
         setStreamingMessage('');
         streamingMessageRef.current = '';
         setStreamingMessageId(null);
         setStreamingSponsoredContentTitle('');
         setStreamingSponsoredContent([]);
 
-        console.error("An error occurred:", error);
+        // console.error("An error occurred:", error); | V5
 
-        const errorMessage: Message = { id: streamingId, content: t('errorTryAgain'), role: 'assistant', timestamp: new Date(), isError: true };
+        const isIsolatedApiModel = modelEndpoint.url === 'https://api.xprivo.com/v1/chat/completions';
+        const baseText = t('errorTryAgain');
+        const errorContent = isIsolatedApiModel && detail ? `**Error:** ${detail}` : baseText;
+        const errorMessage: Message = { id: streamingId, content: errorContent, role: 'assistant', timestamp: new Date(), isError: true };
         onUpdateChat({ ...chat, messages: [...newMessagesArray, errorMessage], updatedAt: new Date() });
       },
       () => {
         const finalContent = streamingMessageRef.current;
         if (finalContent && finalContent.trim()) {
-          const assistantMessage: Message = { id: streamingId, content: finalContent, role: 'assistant', timestamp: new Date() };
+          const sig = streamingThoughtSignatureRef.current || undefined;
+          const co2Saved = streamingCo2Ref.current || undefined;
+          if (co2Saved && co2Saved > 0) addCo2Saved(co2Saved);
+          const protectedData = streamingProtectedDataRef.current || undefined;
+          if (protectedData && protectedData > 0) addProtectedData(protectedData);
+          const smallModel = streamingSmallModelRef.current || undefined;
+          if (smallModel) { window.dispatchEvent(new CustomEvent('smallModelDetected')); }
+          const assistantMessage: Message = { id: streamingId, content: finalContent, role: 'assistant', timestamp: new Date(), ...(isoDocPlan.uses.length > 0 && { docsUsed: isoDocPlan.uses }), ...(sig && { thoughtSignature: sig }), ...(co2Saved && { co2Saved }), ...(smallModel && { smallModel }) };
           const finalUpdatedChat: ChatType = { ...chat, messages: [...newMessagesArray, assistantMessage], updatedAt: new Date() };
           setStreamingMessage('');
           streamingMessageRef.current = '';
+          streamingThoughtSignatureRef.current = '';
           setStreamingMessageId(null);
-          setIsLoading(false);
+          setIsLoading(false); setIsRecallingImages(false);
           onUpdateChat(finalUpdatedChat);
         } else {
           setStreamingMessage('');
           streamingMessageRef.current = '';
+          streamingThoughtSignatureRef.current = '';
           setStreamingMessageId(null);
-          setIsLoading(false);
+          setIsLoading(false); setIsRecallingImages(false);
         }
         abortControllerRef.current = null;
       },
       signal,
-      t
+      t,
+      undefined,
+      undefined,
+      (sig) => { streamingThoughtSignatureRef.current = sig; },
+      undefined,
+      undefined,
+      (co2Saved) => { streamingCo2Ref.current = co2Saved; },
+      (protectedDataKb) => { streamingProtectedDataRef.current = protectedDataKb; },
+      (smallModel) => { streamingSmallModelRef.current = smallModel; }
     );
   };
 
   const handleStopStreaming = () => {
-    if (abortControllerRef.current) { 
-      abortControllerRef.current.abort(); 
-      //'Streaming stopped by user.'; 
-      setIsLoading(false); 
-      setIsSearching(false); 
-      setStreamingMessage(''); 
-      setStreamingMessageId(null); 
-      streamingMessageRef.current = ''; 
-      setStreamingSponsoredContent([]); 
-      abortControllerRef.current = null; 
-    } 
-  }; 
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      setIsLoading(false); setIsRecallingImages(false);
+      setIsSearching(false);
+      setIsAssemblingResults(false);
+      setStreamingSponsoredContentTitle('');
+      setStreamingSponsoredContent([]);
+    }
+  };
 
-  const handleEditMessage = (messageId: string, newContent: string) => {
+  const handleEditMessage = (messageId: string, newContent: string, audio?: import('../../types').AudioReference | null) => {
     setStreamingSponsoredContent([]);
     setShowSuggestedPremium(false);
     const messageIndex = chat.messages.findIndex(m => m.id === messageId);
     if (messageIndex === -1) return;
 
     const originalMessage = chat.messages[messageIndex];
-    const editedMessage: Message = { ...originalMessage, content: newContent.trim(), timestamp: new Date(), searchResults: null };
+    const editedMessage: Message = {
+      ...originalMessage,
+      content: newContent.trim(),
+      ...(originalMessage.role === 'assistant' ? { userEdited: originalMessage.userEdited || newContent.trim() !== originalMessage.content.trim() } : {}),
+      timestamp: new Date(),
+      searchResults: null,
+      audio: audio || undefined,
+      isAudioMessage: !!(audio && !newContent.trim()),
+    };
 
-    // If editing an assistant message, just update it in place without removing subsequent messages
     if (originalMessage.role === 'assistant') {
       const updatedMessages = [...chat.messages];
       updatedMessages[messageIndex] = editedMessage;
@@ -1034,11 +1545,10 @@ export default function Chat({ chat, onUpdateChat, onDeleteChat, workspaceInstru
       return;
     }
 
-    // For user messages, slice and regenerate
     const newMessagesArray: Message[] = chat.messages.slice(0, messageIndex);
     newMessagesArray.push(editedMessage);
 
-    const updatedChat: ChatType = { ...chat, messages: newMessagesArray, updatedAt: new Date() };
+    const updatedChat: ChatType = dropStaleContext({ ...chat, messages: newMessagesArray, updatedAt: new Date() });
     onUpdateChat(updatedChat);
 
     if (originalMessage.role === 'user') {
@@ -1062,14 +1572,14 @@ export default function Chat({ chat, onUpdateChat, onDeleteChat, workspaceInstru
         if (mentions) {
           for (const mention of mentions) {
             const itemName = mention.substring(1);
-            if (availableFiles[itemName] || availableImages[itemName]) {
+            if (availableFiles[itemName]) {
               hasMentionedAttachments = true;
               break;
             }
           }
         }
 
-        const useWeb = isSafeWebSearchEnabled && safeWebSearchActive && !hasMentionedAttachments;
+    const useWeb = isSafeWebSearchEnabled && safeWebSearchActive && (!hasMentionedAttachments || !!resolvePrivateModel(modelEndpoint.modelMetadata?.[aiSettings.selectedModel]));
         handleRegularMessage(newMessagesArray, aiSettings.selectedModel, modelEndpoint, 'auto', updatedChat, useWeb);
       }, 50);
     }
@@ -1092,7 +1602,7 @@ export default function Chat({ chat, onUpdateChat, onDeleteChat, workspaceInstru
     
     const userMessage = chat.messages[userMessageIndex];
     const newMessagesArray: Message[] = chat.messages.slice(0, userMessageIndex + 1);
-    const updatedChat: ChatType = { ...chat, messages: newMessagesArray, updatedAt: new Date() };
+    const updatedChat: ChatType = dropStaleContext({ ...chat, messages: newMessagesArray, updatedAt: new Date() });
     onUpdateChat(updatedChat);
 
     setTimeout(async () => {
@@ -1119,14 +1629,14 @@ export default function Chat({ chat, onUpdateChat, onDeleteChat, workspaceInstru
       if (mentions) {
         for (const mention of mentions) {
           const itemName = mention.substring(1);
-          if (availableFiles[itemName] || availableImages[itemName]) {
+          if (availableFiles[itemName]) {
             hasMentionedAttachments = true;
             break;
           }
         }
       }
 
-      const useWeb = isSafeWebSearchEnabled && safeWebSearchActive && !hasMentionedAttachments;
+    const useWeb = isSafeWebSearchEnabled && safeWebSearchActive && (!hasMentionedAttachments || !!resolvePrivateModel(modelEndpoint.modelMetadata?.[aiSettings.selectedModel]));
       handleRegularMessage(newMessagesArray, aiSettings.selectedModel, modelEndpoint, 'auto', updatedChat, useWeb);
     }, 50);
   };
@@ -1168,7 +1678,22 @@ export default function Chat({ chat, onUpdateChat, onDeleteChat, workspaceInstru
     saveFile(fileKey, file.content);
   };
 
+  const modelAcceptsImages = (modelId?: string): boolean => {
+    const id = modelId ?? aiSettings.selectedModel;
+    const meta = aiSettings.endpoints.find(ep => ep.models.includes(id))?.modelMetadata?.[id] as any;
+    return meta?.accepts_images !== false;
+  };
+
+  const showNoImagesNotice = () => {
+    setErrorOverlayTitle(t('chat_images_not_supported_title'));
+    setErrorOverlayText(t('chat_images_not_supported_text'));
+    setErrorOverlayShowPro(false);
+    setErrorOverlayIcon('warning');
+    setShowErrorOverlay(true);
+  };
+
   const handleImageProcessed = (image: ImageReference) => {
+    if (!modelAcceptsImages()) { showNoImagesNotice(); return; }
     const imageKey = `${chat.id}_image_${image.name}`;
     saveFile(imageKey, image.content);
   };
@@ -1184,7 +1709,7 @@ export default function Chat({ chat, onUpdateChat, onDeleteChat, workspaceInstru
     const messageIndex = chat.messages.findIndex(m => m.id === splitMessageId);
     if (messageIndex === -1) return;
 
-    const messagesUpToSplit = chat.messages.slice(0, messageIndex + 1);
+    const messagesUpToSplit = chat.messages.slice(0, messageIndex + 1).filter(m => !m.contextLimit);
 
     const newChatId = `chat_${Date.now()}`;
 
@@ -1280,6 +1805,9 @@ export default function Chat({ chat, onUpdateChat, onDeleteChat, workspaceInstru
       temperature: chat.temperature,
       workspaceId: chat.workspaceId,
       expertId: chat.expertId,
+      ...(chat.compressedContext && chat.compressedContextUpToId && messagesUpToSplit.some(m => m.id === chat.compressedContextUpToId)
+        ? { compressedContext: chat.compressedContext, compressedContextUpToId: chat.compressedContextUpToId }
+        : {}),
       createdAt: new Date(),
       updatedAt: new Date()
     };
@@ -1291,13 +1819,96 @@ export default function Chat({ chat, onUpdateChat, onDeleteChat, workspaceInstru
     setSplitMessageId(null);
   };
 
+  const lastChatMessage = chat.messages[chat.messages.length - 1];
+  const isContextBlocked = !!lastChatMessage?.contextLimit;
+  const isCompressingContext = compressingChats.has(chat.id);
+  const compressContextFailed = failedCompressions.has(chat.id);
+
+  const getCompressibleBlock = (c: ChatType): { block: Message[]; failedUser: Message | null; warningId: string | null } => {
+    const warnIdx = [...c.messages].map(m => !!m.contextLimit).lastIndexOf(true);
+    if (warnIdx === -1) return { block: [], failedUser: null, warningId: null };
+    let userIdx = -1;
+    for (let i = warnIdx - 1; i >= 0; i--) {
+      if (c.messages[i].role === 'user' && !c.messages[i].contextLimit) { userIdx = i; break; }
+    }
+    if (userIdx === -1) return { block: [], failedUser: null, warningId: c.messages[warnIdx].id };
+    const before = c.messages.slice(0, userIdx);
+    const block = messagesForModel(c, before).filter(m => !m.isError);
+    return { block, failedUser: c.messages[userIdx], warningId: c.messages[warnIdx].id };
+  };
+  const realMessageCount = chat.messages.filter(m => !m.contextLimit && !m.isError).length;
+  const canCompressContext = isContextBlocked && realMessageCount > 2 && getCompressibleBlock(chat).block.length > 0;
+
+  const handleCompressContext = async () => {
+    const target = chat;
+    if (compressingChats.has(target.id)) return;
+    const { block, failedUser, warningId } = getCompressibleBlock(target);
+    if (!failedUser || !warningId || block.length === 0) return;
+    const warning = target.messages.find(m => m.id === warningId);
+    const privateModel = warning?.contextLimitModel;
+    if (!privateModel) return;
+
+    compressingChats.add(target.id);
+    failedCompressions.delete(target.id);
+    forceCompressRender(n => n + 1);
+
+    try {
+      const previous = hasValidCompressedContext(target) ? target.compressedContext : undefined;
+      const input = buildCompressionInput(block, previous);
+      const compressor = await getServiceModel('compression');
+      if (!compressor) throw new Error('no_compression_model');
+      const raw = await compressPrivateContext({
+        model: compressor.finalModelName,
+        reasoning: compressor.defaultReason,
+        system: input.system,
+        user: input.user,
+      });
+      const summary = sanitizeSummary(raw);
+
+      const latest = chatRef.current.id === target.id ? chatRef.current : target;
+      if (!latest.messages.some(m => m.id === warningId)) return;
+
+      const boundaryId = block[block.length - 1].id;
+      const compressedChat: ChatType = {
+        ...latest,
+        compressedContext: summary,
+        compressedContextUpToId: boundaryId,
+        messages: latest.messages.filter(m => m.id !== warningId),
+        updatedAt: new Date(),
+      };
+      failedCompressions.delete(target.id);
+      onUpdateChat(compressedChat);
+
+      if (isMountedRef.current && chatRef.current.id === target.id) {
+        const stored = localStorage.getItem('aiSettings');
+        let currentAISettings = aiSettings;
+        if (stored) { try { currentAISettings = JSON.parse(stored); } catch { } }
+        const modelEndpoint = currentAISettings.endpoints.find(endpoint => endpoint.models.includes(privateModel));
+        if (modelEndpoint) {
+          setTimeout(() => {
+            handleRegularMessage(compressedChat.messages, privateModel, modelEndpoint, 'auto', compressedChat, false);
+          }, 50);
+        }
+      }
+    } catch (error) {
+      console.error('Context compression failed:', error instanceof Error ? error.message : 'unknown');
+      failedCompressions.add(target.id);
+    } finally {
+      compressingChats.delete(target.id);
+      if (isMountedRef.current) forceCompressRender(n => n + 1);
+    }
+  };
+
   const displayMessages = [...chat.messages];
   if (streamingMessage && streamingMessageId && !chat.messages.find(m => m.id === streamingMessageId)) {
+    const streamingCitations = streamingCitationSourcesRef.current;
     displayMessages.push({
       id: streamingMessageId,
       content: streamingMessage,
       role: 'assistant',
-      timestamp: new Date()
+      timestamp: new Date(),
+      ...(streamingCitations.length > 0 && { citationSources: streamingCitations }),
+      ...(streamingSearchSteps.length > 0 && { deepSearchSteps: streamingSearchSteps }),
     });
   }
 
@@ -1443,13 +2054,13 @@ export default function Chat({ chat, onUpdateChat, onDeleteChat, workspaceInstru
                 })()}
 
                 {chat.expertId && (() => {
-                  const expert = experts.find(e => e.id === chat.expertId);
+                  const expert = experts.find(e => e.id === chat.expertId) || getTeamExpertById(chat.expertId!);
                   if (expert) {
                     return (
                       <div className="flex items-center justify-center gap-2 mb-4 mx-auto" style={{ maxWidth: '500px' }}>
                         <Sparkles size={18} className="text-gray-600 dark:text-gray-400 flex-shrink-0" />
                         <span className="text-sm font-medium text-gray-700 dark:text-gray-300 truncate">
-                          Expert: {expert.name}
+                          {t('chat_expert_prefix')} {expert.name}
                         </span>
                       </div>
                     );
@@ -1468,7 +2079,7 @@ export default function Chat({ chat, onUpdateChat, onDeleteChat, workspaceInstru
 
                 <div className="flex flex-col items-center mb-8">
                   <h1 className="text-2xl font-bold text-gray-900 dark:text-white">
-                    {SETUP_CONFIG.appName}
+                   <span className="font-garet  font-normal">{SETUP_CONFIG.appName}</span>
                   </h1>
 
                   <div className="flex items-center gap-3 mt-2">
@@ -1499,22 +2110,40 @@ export default function Chat({ chat, onUpdateChat, onDeleteChat, workspaceInstru
 
                 </div>
                 
+                {co2StatsEnabled && totalCo2Saved > 0 && (
+                  <div className="max-w-4xl mx-auto mb-8">
+                    <Co2StatsCard totalGrams={totalCo2Saved} onClose={() => setCo2StatsVisible(false)} t={t} />
+                  </div>
+                )}
+                {protectedDataEnabled && totalProtectedData > 0 && (
+                  <div className="max-w-4xl mx-auto mb-8">
+                    <ProtectedDataCard totalKb={totalProtectedData} onClose={() => setProtectedDataVisible(false)} />
+                  </div>
+                )}
                 {!isLoadingSponsoredContent && sponsoredContent.length > 0 && streamingSponsoredContent.length === 0 && (
                   <div className="max-w-4xl mx-auto mb-8">
                     <SponsoredContent ads={sponsoredContent} t={t} />
                   </div>
                 )}
+
                 {sponsoredContent.length === 0 && (
                   <div className="max-w-4xl mx-auto">
                     <InfoBoxes />
                   </div>
                 )}
+                {!hasProKey && <SponsoredSection ads={sectionSponsoredAds} source="chat" />}
               </div>
             )}
               
               <MessageList
                 messages={displayMessages}
                 availableImages={availableImages}
+                availableFiles={availableFiles}
+                recalledDocs={recalledDocs}
+                recallDocCandidates={recallDocCandidates}
+                isRecallingImages={isRecallingImages}
+                searchDeciding={searchDeciding}
+                recallImages={recallImages}
                 streamingSponsoredContentTitle={streamingSponsoredContentTitle}
                 streamingSponsoredContent={streamingSponsoredContent}
                 showSuggestedPremium={showSuggestedPremium}
@@ -1524,7 +2153,24 @@ export default function Chat({ chat, onUpdateChat, onDeleteChat, workspaceInstru
                   setShowPremiumOverlay(true);
                 }}
                 onEditMessage={handleEditMessage}
+                isEditAudioSupported={(() => {
+                  const ep = aiSettings.endpoints.find(e => e.models.includes(aiSettings.selectedModel));
+                  const isApi = ep?.url === 'https://api.xprivo.com/v1/chat/completions';
+                  const key = aiSettings.selectedModel.replace(/-pii$/, '').replace(/-stt$/, '');
+                  const apiAudio = isApi && (ep?.modelMetadata?.[key]?.capabilities?.audio === true);
+                  const meta = !isApi ? ep?.modelMetadata?.[aiSettings.selectedModel] : null;
+                  const regularAudio = !isApi && (aiSettings.selectedModel === 'xprivo' || meta?.audio === true);
+                  return apiAudio || regularAudio;
+                })()}
+                hasProKey={hasProKey}
+                showSaveHint={!hasProKey && !saveHintDismissed && (savedChatCount ?? 0) >= SAVE_HINT_MIN_CHATS}
+                onDismissSaveHint={dismissSaveHint}
+                onUpgradeFromSaveHint={() => onShowProOverlay()}
                 onRetryMessage={handleRetryMessage}
+                canCompressContext={canCompressContext}
+                isCompressingContext={isCompressingContext}
+                compressContextFailed={compressContextFailed}
+                onCompressContext={handleCompressContext}
                 onSplitMessage={handleSplitMessage}
                 isLoading={isLoading}
                 streamingMessage={streamingMessage}
@@ -1533,6 +2179,7 @@ export default function Chat({ chat, onUpdateChat, onDeleteChat, workspaceInstru
                 searchResults={searchResults}
                 isSearching={isSearching}
                 isAssemblingResults={isAssemblingResults}
+                streamingSearchSteps={streamingSearchSteps}
                 messagesEndRef={messagesEndRef}
               />
               </div>
@@ -1565,6 +2212,23 @@ export default function Chat({ chat, onUpdateChat, onDeleteChat, workspaceInstru
                   </div>
                 )}
       
+              {webUnavailable && !hasProKey && (
+                <div className="w-full max-w-2xl mx-auto px-3 pb-2">
+                  <div className="flex items-start gap-3 rounded-xl border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-900 dark:text-amber-100">
+                    <span className="flex-1 leading-snug">{t('web_unavailable_notice')}</span>
+                    <button
+                      onClick={() => onShowProOverlay()}
+                      className="shrink-0 px-3 py-1.5 bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 dark:from-[#d9a420] dark:to-[#bc890d] dark:hover:from-[#c4931b] dark:hover:to-[#a87a0b] text-white font-semibold rounded-lg text-xs transition-all"
+                    >
+                      {t('discover_pro')}
+                    </button>
+                    <button onClick={() => setWebUnavailable(false)} className="shrink-0 p-1 text-amber-700 dark:text-amber-300 hover:opacity-70" aria-label={t('modal_close')}>
+                      <X size={16} />
+                    </button>
+                  </div>
+                </div>
+              )}
+
             <div className="chat-input-container bg-gray-50 dark:bg-gray-900 rounded-xl">
               <div className="w-full max-w-2xl mx-auto">
                 <ChatInput
@@ -1573,11 +2237,14 @@ export default function Chat({ chat, onUpdateChat, onDeleteChat, workspaceInstru
                   availableFiles={availableFiles}
                   availableImages={availableImages}
                   chatId={chat.id}
+                  chat={displayChat}
+                  onUpdateChat={onUpdateChat}
                   onFileProcessed={handleFileProcessed}
                   onImageProcessed={handleImageProcessed}
                   isEmpty={chat.messages.length === 0}
                   onStopStreaming={handleStopStreaming}
                   isCancellable={!!abortControllerRef.current}
+                  sendDisabled={isContextBlocked}
                 />
               </div>
             </div>
@@ -1598,6 +2265,7 @@ export default function Chat({ chat, onUpdateChat, onDeleteChat, workspaceInstru
         onClose={() => setShowErrorOverlay(false)}
         onShowPro={onShowProOverlay}
         icon={errorOverlayIcon}
+        proButtonStyle={errorOverlayProStyle}
       />
 
       <SplitChatOverlay

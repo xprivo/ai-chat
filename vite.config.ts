@@ -52,7 +52,7 @@ export default defineConfig({
     exclude: ['lucide-react'],
     include: [
       'pdfjs-dist',
-      'pdfjs-dist/build/pdf.worker.min.js',
+      //'pdfjs-dist/build/pdf.worker.min.js',
       'jspdf',
       'jspdf-autotable',
       'docx',

@@ -8,7 +8,8 @@ import { Input } from '../UI/Input';
 import { SETUP_CONFIG } from '../../config/setup';
 import { storage } from '../../utils/storage';
 import { Capacitor } from '@capacitor/core';
-import { getPendingDroppedFile } from '../Chat/ChatInput';
+import { getPendingDroppedFile } from '../../utils/pendingFileStore';
+import { compressImageFile, isCompressEnabled } from '../../utils/imageCompress';
 
 interface PhotoUploadProps {
     onImageProcessed: (image: ImageReference) => void;
@@ -58,8 +59,6 @@ const FileDropzone = ({ onFileSelect, isDragging, setIsDragging, t }) => {
         }
     };
 
-    // Other potential solution - not using capacitor
-    //const isMobile = /Android|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
 
     return (
         <div
@@ -112,11 +111,9 @@ const ImagePreview = ({ file }) => {
     const isHeic = file.type === 'image/heic' || file.name.toLowerCase().endsWith('.heic');
 
     if (isHeic) {
-        // Don't show a preview for HEIC files
         return null;
     }
 
-    // For all other image types, show the preview
     return (
         <div className="flex justify-center">
             <img
@@ -321,6 +318,11 @@ export function PhotoUpload({ onImageProcessed, onClose, existingImageNames, cha
                     toType: 'image/png',
                 });
                 fileToProcess = new File([convertedBlob as BlobPart], `${imageName.trim()}.png`, { type: 'image/png' });
+            }
+
+            if (await isCompressEnabled()) {
+                setProcessingStatus('Compressing image...');
+                fileToProcess = await compressImageFile(fileToProcess);
             }
 
             const reader = new FileReader();

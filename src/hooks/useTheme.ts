@@ -3,7 +3,7 @@ import { Theme } from '../types';
 import { storage } from '../utils/storage';
 
 export function useTheme() {
-  const [theme, setTheme] = useState<Theme>('system'); // Default value
+  const [theme, setTheme] = useState<Theme>('system');
 
   useEffect(() => {
     const loadTheme = async () => {

@@ -116,23 +116,23 @@ export function ConsentBanner() {
         ></div>
 
         <div className="flex-shrink-0 p-5 border-b border-gray-200/50 dark:border-gray-700/50 flex justify-center items-center gap-4">
-          <h1 className="text-xl sm:text-2xl font-bold text-gray-900 dark:text-white">
-            {t('welcome_title', { appName: SETUP_CONFIG.appName })}
-          </h1>
-          <img
-            src="/assets/logo/xprivo-app.png"
-            alt="Logo"
-            className="w-10 h-10 sm:w-12 sm:h-12 rounded-md"
-          />
+
+        <h1 className="text-xl sm:text-2x font-garet font-normal text-gray-900 dark:text-white tracking-tight">
+      {t('welcome_title', { appName: SETUP_CONFIG.appName })}
+  </h1>
+  <img src="/assets/logo/xprivo-black-icon-transparent-background.png" alt="xPrivo Search" className="w-10 h-10 rounded-lg block dark:hidden" /> 
+  <img src="/assets/logo/xprivo-white-icon-transparent-background.png" alt="xPrivo Search" className="w-10 h-10 rounded-lg hidden dark:block" /> 
+
+
         </div>
 
         <div className="flex-1 overflow-y-auto p-5 sm:p-6">
           <p className="text-md font-light text-gray-600 dark:text-white/80 text-center mb-6 max-w-xl mx-auto">
-            {t('intro_privacy_title', { appName: SETUP_CONFIG.appName })}
+            {SETUP_CONFIG.isEcoHosted ? t('intro_privacy_title_new', { appName: SETUP_CONFIG.appName }) : t('intro_privacy_title_new', { appName: SETUP_CONFIG.appName })}
             {
               !isMobile && SETUP_CONFIG.show_made_europe && (
                 <span className="flex items-center justify-center gap-1.5 mt-2">
-                  {t('intro_made_eu')}
+                  {t('intro_made_eu_new')}
                   <svg
                     xmlns="http://www.w3.org/2000/svg"
                     shapeRendering="geometricPrecision"
@@ -198,7 +198,7 @@ export function ConsentBanner() {
 
           <div className="mt-8 text-center">
             <img
-              src="/assets/appassets/xprivo-octopus-blind-min.webp"
+              src={SETUP_CONFIG.isEcoHosted ? "/assets/appassets/xprivo-octopus-eco-welcome.webp" : "/assets/appassets/xprivo-octopus-blind-min.webp"}
               alt="xPrivo Cat"
               className="h-36 sm:h-48 mx-auto"
             />

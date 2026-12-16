@@ -545,25 +545,21 @@ const ALL_ALIASES_ESCAPED = Object.keys(UNIT_ALIASES)
   .map(alias => alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
   .join('|');
 
-// Matches patterns like "1 mile", "-5kg", "10.5 fl oz" using Unicode boundaries
-// This ensures "1 mile" matches, but part of a larger, unexpected block containing numbers won't silently fail.
 const NUMBER_UNIT_REGEX = new RegExp(`(?:^|[^\\p{L}\\p{N}]|-)\\d+(?:[.,]\\d+)?\\s*(?:${ALL_ALIASES_ESCAPED})(?:[^\\p{L}\\p{N}]|$)`, 'iu');
 
 export function isUnitConverterQuery(query: string): boolean {
   if (!query?.trim()) return false;
 
-  // Matches perfect structural conversion (e.g., "5 miles to km")
   if (parseUnitConversionQuery(query)) return true;
 
   const q = query.trim().toLowerCase();
 
-  // Matches if a number is directly next to a valid Unit Alias (e.g., "1 mile", "5kg")
   if (NUMBER_UNIT_REGEX.test(q)) return true;
 
   const matchedUnitIds = new Set<string>();
   for (const [alias, def] of Object.entries(UNIT_ALIASES)) {
     if (matchesWholeWord(q, alias)) {
-      matchedUnitIds.add(def.unit); // Groups "mile" and "miles" as the same unit entity
+      matchedUnitIds.add(def.unit); 
     }
   }
 

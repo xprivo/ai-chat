@@ -554,7 +554,6 @@ export function isCurrencyConverterQuery(query: string, financialCategory?: stri
 
   if (parseCurrencyConversionQuery(q)) return true;
 
-  //e.g., "EURUSD", "BTC-FX"
   if (parseCurrencyPairQuery(q)) return true;
 
   let hasKeyword = false;

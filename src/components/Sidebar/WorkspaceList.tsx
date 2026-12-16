@@ -103,11 +103,9 @@ export function WorkspaceList({
     );
   }
 
-  // Separate pinned and unpinned workspaces
   const pinnedWorkspaces = workspaces.filter(w => w.isPinned);
   const unpinnedWorkspaces = workspaces.filter(w => !w.isPinned);
   
-  // Show first 5 unpinned workspaces in sidebar
   const visibleUnpinnedWorkspaces = unpinnedWorkspaces.slice(0, 5);
   const hasMoreWorkspaces = unpinnedWorkspaces.length > 5;
 
@@ -195,7 +193,6 @@ export function WorkspaceList({
   return (
     <>
       <div className="px-3 sm:px-4">
-        {/* Pinned Workspaces */}
         {pinnedWorkspaces.length > 0 && (
           <div className="mb-4">
             <h4 className="px-1 mb-2 text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
@@ -207,7 +204,6 @@ export function WorkspaceList({
           </div>
         )}
 
-        {/* Regular Workspaces */}
         {visibleUnpinnedWorkspaces.length > 0 && (
           <div>
             {pinnedWorkspaces.length > 0 && (
@@ -249,7 +245,6 @@ export function WorkspaceList({
                 </button>
               </div>
               <div className="p-6 overflow-auto max-h-[60vh]">
-                {/* Pinned Workspaces Section */}
                 {pinnedWorkspaces.length > 0 && (
                   <div className="mb-6">
                     <h3 className="text-sm font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-3">
@@ -286,7 +281,6 @@ export function WorkspaceList({
                   </div>
                 )}
 
-                {/* All Workspaces Section */}
                 <div>
                   <h3 className="text-sm font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-3">
                     {pinnedWorkspaces.length > 0 ? t('workspaces') : t('allWorkspaces')}

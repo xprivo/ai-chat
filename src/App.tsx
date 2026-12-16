@@ -1,14 +1,25 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { initTeamShare, useTeamExperts } from './utils/teamShare';
 import { Capacitor } from '@capacitor/core';
 import { Sidebar } from './components/Sidebar/Sidebar';
 import Chat from './components/Chat/Chat';
-
+import { SearchEngine } from './components/SearchEngine/SearchEngine';
+import { ApiDashboardView } from './components/API/ApiDashboardView';
+import { BrowserView } from './components/Browser/BrowserView';
 import { EditWorkspaceModal } from './components/Sidebar/EditWorkspaceModal';
 import { AddChatsModal } from './components/Sidebar/AddChatsModal';
 import { RemoveChatsModal } from './components/Sidebar/RemoveChatsModal';
 import { ConsentBanner } from './components/ConsentBanner/ConsentBanner';
 import { ProOverlay } from './components/UI/ProOverlay';
-import { useChats, useWorkspaces } from './hooks/useLocalStorage';
+import { OcrChoiceHost } from './components/UI/OcrChoiceOverlay';
+import { XpFallbackHost } from './components/UI/XpFallbackHost';
+import { TeamBenefitsOverlay } from './components/UI/TeamBenefitsOverlay';
+import { TeamPricingOverlay } from './components/UI/TeamPricingOverlay';
+import { TeamManageOverlay } from './components/UI/TeamManageOverlay';
+import { DocTemplateSettingsOverlay, DocTemplateMode } from './components/UI/DocTemplateSettingsOverlay';
+import { TeamNativeOverlay } from './components/UI/TeamNativeOverlay';
+import { KeyInputOverlay } from './components/UI/KeyInputOverlay';
+import { useChats, useWorkspaces, useAISettings } from './hooks/useLocalStorage';
 import { useTheme } from './hooks/useTheme';
 import { useTranslation } from './hooks/useTranslation';
 import { CSRFManager } from './utils/csrf';
@@ -18,9 +29,11 @@ import { storage } from './utils/storage';
 import { capacitorStorage } from './utils/capacitorStorage';
 import { getTonePreference } from './utils/toneStorage';
 import { tones } from './components/UI/ToneSelectionOverlay';
+import { fetchProModels } from './utils/proModels';
  
 function App() {
   const { chats, saveChats, isLoaded } = useChats();
+  const { aiSettings, saveAISettings } = useAISettings();
   const { workspaces, saveWorkspaces } = useWorkspaces();
   const { theme } = useTheme();
   const { t } = useTranslation();
@@ -30,20 +43,45 @@ function App() {
   const [tempChat, setTempChat] = useState<ChatType | null>(null);
   const [experts, setExperts] = useState<Expert[]>([]);
   const [selectedToneId, setSelectedToneId] = useState<string | null>(null);
-
-  // Workspace editing modal states
   const [showEditWorkspaceModal, setShowEditWorkspaceModal] = useState(false);
   const [showAddChatsModal, setShowAddChatsModal] = useState(false);
   const [showRemoveChatsModal, setShowRemoveChatsModal] = useState(false);
   const [selectedWorkspace, setSelectedWorkspace] = useState<Workspace | null>(null);
   const [modalChats, setModalChats] = useState<ChatType[]>([]);
   const [showProOverlay, setShowProOverlay] = useState(false);
+  const [proOverlayLogin, setProOverlayLogin] = useState(false);
+  const [showTeamBenefits, setShowTeamBenefits] = useState(() => {
+    const path = window.location.pathname;
+    return /(?:\/(?:en|fr|de|es|it|nl|pl|da|pt|bg|hr|cs|el|sl|sv|hi))?\/team-go\/?$/.test(path);
+  });
+  const [showTeamPricing, setShowTeamPricing] = useState(false);
+  const [showTeamManage, setShowTeamManage] = useState(false);
+  const [docTemplateMode, setDocTemplateMode] = useState<DocTemplateMode | null>(null);
+  useEffect(() => {
+    const open = (e: Event) => {
+      const mode = (e as CustomEvent).detail?.mode;
+      setDocTemplateMode(mode === 'team' ? 'team' : 'own');
+    };
+    window.addEventListener('openDocTemplateSettings', open);
+    return () => window.removeEventListener('openDocTemplateSettings', open);
+  }, []);
+  const [showTeamNative, setShowTeamNative] = useState(false);
+  const [showTeamLogin, setShowTeamLogin] = useState(false);
   const [showSearchEngine, setShowSearchEngine] = useState(false);
   const [searchEngineQuery, setSearchEngineQuery] = useState('');
   const [searchEngineOpenBrowser, setSearchEngineOpenBrowser] = useState(false);
+  const [isInitialized, setIsInitialized] = useState(false);
   const [isStandaloneSearch] = useState(() => {
     const path = window.location.pathname;
     return /(?:\/(?:en|fr|de|es|it|nl|pl|da|pt|bg|hr|cs|el|sl|sv|hi))?\/search\/?$/.test(path);
+  });
+  const [isStandaloneApi] = useState(() => {
+    const path = window.location.pathname;
+    return /(?:\/(?:en|fr|de|es|it|nl|pl|da|pt|bg|hr|cs|el|sl|sv|hi))?\/api\/?$/.test(path);
+  });
+  const [showApiDashboard, setShowApiDashboard] = useState(() => {
+    const path = window.location.pathname;
+    return /(?:\/(?:en|fr|de|es|it|nl|pl|da|pt|bg|hr|cs|el|sl|sv|hi))?\/api\/?$/.test(path);
   });
   const [standaloneSearchQuery] = useState(() => {
     const path = window.location.pathname;
@@ -63,20 +101,129 @@ function App() {
   const showSearchEngineRef = useRef(showSearchEngine);
   showSearchEngineRef.current = showSearchEngine;
 
+  const browserActive = (showSearchEngine && searchEngineOpenBrowser) || (showAppBrowser && isNative);
+  const showApiDashboardRef = useRef(showApiDashboard);
+  showApiDashboardRef.current = showApiDashboard;
+  const showTeamBenefitsRef = useRef(showTeamBenefits);
+  showTeamBenefitsRef.current = showTeamBenefits;
+  const chatsRef = useRef(chats);
+  chatsRef.current = chats;
+  const tempChatRef = useRef(tempChat);
+  tempChatRef.current = tempChat;
+
   const setCustomAssistantIcon = async (imageUrl: string) => {
     await capacitorStorage.setItem('assistantIcon', imageUrl);
     window.dispatchEvent(new CustomEvent('assistantIconUpdated'));
   };
 
-  
-  // Debug logging for chats
-  useEffect(() => {
+useEffect(() => { initTeamShare(); }, []);
+  const teamExperts = useTeamExperts();
+
+useEffect(() => {
     const loadExperts = async () => {
       const loadedExperts = await initializeExperts();
       setExperts(loadedExperts);
     };
     loadExperts();
-  }, []);
+
+    const handleDataRestored = () => { loadExperts(); };
+    window.addEventListener('dataRestored', handleDataRestored);
+    window.addEventListener('expertsExternalChange', handleDataRestored);
+
+    try {
+      const s = JSON.parse(localStorage.getItem('aiSettings') || 'null');
+      if (s?.endpoints) {
+        let changed = false;
+        for (const ep of s.endpoints) {
+          if (ep.url === 'https://www.xprivo.com/v1/chat/completions') { ep.url = 'https://www.xprivo.com/v2/chat/completions'; changed = true; }
+        }
+        if (changed) localStorage.setItem('aiSettings', JSON.stringify(s));
+      }
+    } catch {}
+
+    const handleOpenModel = async (e: CustomEvent) => {
+      const { model, apiKey, allModels } = e.detail;
+      const metadata: Record<string, any> = {};
+      allModels.forEach((m: any) => {
+        metadata[m.model_identifier] = {
+          name: m.model_name,
+          ispremium: false,
+          logo_url: m.icon_name ? `https://api.xprivo.com/assets/models/v1/${m.icon_name}` : '',
+          reasoning: m.reasoning_effort_type !== 'none' || (m.model_type_arr?.includes('reasoning') ?? false),
+          reasoningLevels: m.supported_reasoning_levels
+            ? m.supported_reasoning_levels.split(',').map((l: string) => l.trim()).filter(Boolean)
+            : (Array.isArray(m.reasoning_effort_arr) ? m.reasoning_effort_arr : []),
+          capabilities: {
+            vision: m.model_type_arr?.includes('vision') || m.model_type_arr?.includes('multimodal') || m.spec_input_arr?.includes('image'),
+            audio: m.model_type_arr?.includes('audio') || m.spec_input_arr?.includes('audio')
+          }
+        };
+      });
+
+      const newEndpoint = {
+        id: 'xprivo-api',
+        name: 'xPrivo API',
+        url: 'https://api.xprivo.com/v1/chat/completions',
+        authorization: `Bearer ${apiKey}`,
+        models: allModels.map((m: any) => m.model_identifier),
+        enableWebSearch: true,
+        enableSafeWebSearch: false,
+        modelMetadata: metadata
+      };
+
+      const currentSettings = JSON.parse(localStorage.getItem('aiSettings') || '{}');
+      let otherEndpoints = (currentSettings.endpoints || []).filter((ep: any) => ep.id !== 'xprivo-api' && ep.url !== 'https://api.xprivo.com/v1/chat/completions');
+      let defaultEndpoint = otherEndpoints.find((ep: any) => ep.id === 'default' || ep.url === 'https://www.xprivo.com/v2/chat/completions');
+      if (!defaultEndpoint) {
+        defaultEndpoint = {
+          id: 'default',
+          name: 'xPrivo',
+          url: 'https://www.xprivo.com/v2/chat/completions',
+          authorization: 'Bearer API_KEY_XPRIVO',
+          models: ['xprivo'],
+          enableWebSearch: false,
+          enableSafeWebSearch: true
+        };
+        otherEndpoints.push(defaultEndpoint);
+      }
+
+      const proModelsData = await fetchProModels().catch(() => null);
+      if (proModelsData?.extra_models) {
+        const extraModelNames = Object.keys(proModelsData.extra_models);
+        const baseModels = (defaultEndpoint.models as string[]).filter((m: string) => m === 'xprivo');
+        const mergedModels = Array.from(new Set([...baseModels, ...extraModelNames]));
+        const proMetadata: Record<string, any> = {};
+        extraModelNames.forEach(name => { proMetadata[name] = proModelsData.extra_models[name]; });
+        defaultEndpoint = {
+          ...defaultEndpoint,
+          models: mergedModels,
+          modelMetadata: proMetadata
+        };
+        otherEndpoints = otherEndpoints.map((ep: any) =>
+          ep.id === defaultEndpoint.id ? defaultEndpoint : ep
+        );
+      }
+
+      saveAISettings({
+        ...currentSettings,
+        endpoints: [newEndpoint, ...otherEndpoints],
+        selectedModel: model.model_identifier
+      });
+
+      setSelectedChatId(null);
+      handleNewChat();
+      setIsSidebarOpen(false);
+      setShowApiDashboard(false);
+      if (window.location.pathname === '/api') window.history.replaceState({}, '', '/');
+    };
+    window.addEventListener('openApiModelInChat', handleOpenModel as EventListener);
+
+    return () => {
+      window.removeEventListener('dataRestored', handleDataRestored);
+      window.removeEventListener('expertsExternalChange', handleDataRestored);
+      window.removeEventListener('openApiModelInChat', handleOpenModel as EventListener);
+    };
+  }, [saveAISettings]);
 
   useEffect(() => {
     const loadTonePreference = async () => {
@@ -94,20 +241,56 @@ function App() {
   }, []);
 
   useEffect(() => {
-    /*console.log('App - chats state updated:', chats.length, chats);
-    console.log('App - isLoaded:', isLoaded);*/
   }, [chats, isLoaded]);
 
   useEffect(() => {
     if (isStandaloneSearch) return;
     if (!isLoaded) return;
 
-    if (selectedChatId === null && !tempChat) {
-      handleNewChat();
-    }
-  }, [isLoaded, selectedChatId, tempChat, isStandaloneSearch]);
+    const initLaunchScreen = async () => {
+      if (isNative) {
+        const launchScreen = await storage.settings.get('launchScreen');
+        if (launchScreen === 'search') {
+          setShowSearchEngine(true);
+          setIsInitialized(true);
+          return;
+        }
+      }
+      if (selectedChatId === null && !tempChat) {
+        handleNewChat();
+      }
+      setIsInitialized(true);
+    };
 
-  // Initialize chat titles from chats
+    initLaunchScreen();
+  }, [isLoaded, isStandaloneSearch]);
+
+  const [pendingOpen, setPendingOpen] = useState<'storage' | 'team' | 'settings' | null>(null);
+  useEffect(() => {
+    if (isStandaloneSearch) return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('openStorage') === '1') {
+      window.history.replaceState({}, '', window.location.pathname);
+      setPendingOpen('storage');
+    }
+    if (params.get('openSettings') === '1') {
+      window.history.replaceState({}, '', window.location.pathname);
+      setPendingOpen('settings');
+    }
+    if (params.get('openTeamOverlay') === '1') {
+      window.history.replaceState({}, '', window.location.pathname);
+      setPendingOpen('team');
+    }
+  }, [isStandaloneSearch]);
+
+  useEffect(() => {
+    if (!pendingOpen || !isLoaded || !isInitialized) return;
+    if (pendingOpen === 'storage') window.dispatchEvent(new CustomEvent('openStorageView'));
+    else if (pendingOpen === 'settings') window.dispatchEvent(new CustomEvent('openSettingsView'));
+    else handleShowTeamOverlay();
+    setPendingOpen(null);
+  }, [pendingOpen, isLoaded, isInitialized]);
+
   useEffect(() => {
     const titles = Object.fromEntries(
       chats.map(chat => [chat.id, chat.title])
@@ -124,16 +307,17 @@ function App() {
         [chatId]: title
       }));
       
-      const updatedChats = chats.map(chat => 
+      const currentChats = chatsRef.current;
+      const updatedChats = currentChats.map(chat => 
         chat.id === chatId ? { ...chat, title, updatedAt: new Date() } : chat
       );
       
-      const hasChanges = chats.some(chat => chat.id === chatId && chat.title !== title);
+      const hasChanges = currentChats.some(chat => chat.id === chatId && chat.title !== title);
       if (hasChanges) {
         saveChats(updatedChats);
       }
       
-      if (tempChat && tempChat.id === chatId) {
+      if (tempChatRef.current && tempChatRef.current.id === chatId) {
         setTempChat(prev => prev ? { ...prev, title, updatedAt: new Date() } : null);
       }
     };
@@ -141,34 +325,36 @@ function App() {
     const handleChatTemperatureUpdate = (event: CustomEvent) => {
       const { chatId, temperature } = event.detail;
 
-      const updatedChats = chats.map(chat => 
+      const currentChats = chatsRef.current;
+      const updatedChats = currentChats.map(chat => 
         chat.id === chatId ? { ...chat, temperature, updatedAt: new Date() } : chat
       );
 
-      const hasChanges = chats.some(chat => chat.id === chatId && chat.temperature !== temperature);
+      const hasChanges = currentChats.some(chat => chat.id === chatId && chat.temperature !== temperature);
       if (hasChanges) {
         saveChats(updatedChats);
       }
       
-      if (tempChat && tempChat.id === chatId) {
+      if (tempChatRef.current && tempChatRef.current.id === chatId) {
         setTempChat(prev => prev ? { ...prev, temperature, updatedAt: new Date() } : null);
       }
     };
 
     const handleChatSystemPromptUpdate = (event: CustomEvent) => {
       const { chatId, systemPrompt } = event.detail;
-      const updatedChats = chats.map(chat =>
+      const currentChats = chatsRef.current;
+      const updatedChats = currentChats.map(chat =>
         chat.id === chatId ? { ...chat, systemPrompt, updatedAt: new Date() } : chat
       );
       saveChats(updatedChats);
-      if (tempChat && tempChat.id === chatId) {
+      if (tempChatRef.current && tempChatRef.current.id === chatId) {
         setTempChat(prev => (prev ? { ...prev, systemPrompt, updatedAt: new Date() } : null));
       }
     };
 
     const handleAddNewChat = (event: CustomEvent) => {
       const { chat } = event.detail;
-      const updatedChats = [chat, ...chats];
+      const updatedChats = [chat, ...chatsRef.current];
       saveChats(updatedChats);
       setSelectedChatId(chat.id);
       setTempChat(null);
@@ -185,9 +371,8 @@ function App() {
       window.removeEventListener('chatSystemPromptUpdated', handleChatSystemPromptUpdate as EventListener);
       window.removeEventListener('addNewChat', handleAddNewChat as EventListener);
     };
-  }, [chats, tempChat, saveChats]);
+  }, [saveChats]);
 
-  // Listen for workspace editing modal events
   useEffect(() => {
     const handleShowEditWorkspaceModal = (event: CustomEvent) => {
       setSelectedWorkspace(event.detail.workspace);
@@ -206,7 +391,8 @@ function App() {
       setShowRemoveChatsModal(true);
     };
 
-    const handleShowProOverlay = () => {
+    const handleShowProOverlay = (e?: Event) => {
+      setProOverlayLogin(!!(e as CustomEvent | undefined)?.detail?.login);
       setShowProOverlay(true);
     };
 
@@ -223,16 +409,55 @@ function App() {
     };
   }, []);
 
+  const handleShowTeamOverlay = async () => {
+    if (isNative) {
+      try {
+        const nativeKey = await capacitorStorage.getItem('pro_key');
+        if (nativeKey) {
+          const res = await fetch('https://www.xprivo.com/auth/quota-team', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-Pro-Key': nativeKey },
+            body: JSON.stringify({ pro_key: nativeKey })
+          });
+          if (res.ok) {
+            const info = await res.json();
+            if (info?.role === 'admin') {
+              setShowTeamManage(true);
+              return;
+            }
+          }
+        }
+      } catch {}
+      setShowTeamNative(true);
+      return;
+    }
+    const proKey = await capacitorStorage.getItem('pro_key');
+    if (proKey) {
+      setShowTeamManage(true);
+    } else {
+      setShowTeamBenefits(true);
+      if (!isNative) window.history.pushState({ teamBenefits: true }, '', '/team-go');
+    }
+  };
+
+  const handleTeamLoginSuccess = (key: string) => {
+    document.cookie = `pro_key=${key}; path=/; max-age=${365 * 24 * 60 * 60}`;
+    localStorage.setItem('accountStatus', 'pro');
+    window.dispatchEvent(new CustomEvent('accountStatusChanged', { detail: { isSignedUp: true } }));
+    window.dispatchEvent(new Event('storage'));
+    setShowTeamLogin(false);
+    setShowTeamManage(true);
+  };
+
   useEffect(() => {
-    // Initialize CSRF token on app start 
     const initializeCSRF = async () => {
       const csrfManager = CSRFManager.getInstance();
       await csrfManager.getValidToken();
     };
-    
+
     initializeCSRF();
 
-    setCustomAssistantIcon('/assets/logo/chatassistant.png'); // Can change the assistant icon here
+    setCustomAssistantIcon('/assets/logo/chatassistant.png');
     
     const applyTheme = () => {
       const root = document.documentElement;
@@ -285,6 +510,12 @@ function App() {
         setSearchEngineQuery('');
         setSearchEngineOpenBrowser(false);
       }
+      if (showApiDashboardRef.current && window.location.pathname !== '/api') {
+        setShowApiDashboard(false);
+      }
+      if (showTeamBenefitsRef.current && window.location.pathname !== '/team-go') {
+        setShowTeamBenefits(false);
+      }
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
@@ -311,12 +542,10 @@ function App() {
       updatedAt: new Date()
     };
 
-    // Don't save to chats array yet, just set as temp chat
     setTempChat(newTempChat);
     setSelectedChatId(newTempChat.id);
     setIsSidebarOpen(false);
     
-    // Update local titles
     setChatTitles(prev => ({
       ...prev,
       [newTempChat.id]: newTempChat.title
@@ -329,10 +558,8 @@ function App() {
   };
 
   const handleUpdateChat = (updatedChat: ChatType) => {
-    // If this is a temp chat, update the temp chat state
     if (tempChat && tempChat.id === updatedChat.id) {
       setTempChat(updatedChat);
-      // If it has messages, also save it to chats array
       if (updatedChat.messages.length > 0) {
         const updatedChats = [updatedChat, ...chats];
         setTempChat(null);
@@ -355,7 +582,6 @@ function App() {
   const handleDeleteChat = () => {
     if (!selectedChatId) return;
     
-    // If deleting a temp chat, just clear it
     if (tempChat && tempChat.id === selectedChatId) {
       setTempChat(null);
     } else {
@@ -379,6 +605,7 @@ function App() {
     setSelectedChatId(null);
     setChatTitles({});
     localStorage.removeItem('files');
+    handleNewChat();
   };
 
   const handleImportChats = (importedChats: ChatType[], importedWorkspaces: Workspace[], importedFiles: Record<string, string>, importedExperts: Expert[] = []) => {
@@ -431,7 +658,6 @@ function App() {
   };
 
   const handleDeleteWorkspace = (workspaceId: string) => {
-    // Remove the workspace
     const updatedWorkspaces = workspaces.filter(workspace => workspace.id !== workspaceId);
     
     const updatedChats = chats.map(chat => 
@@ -478,7 +704,7 @@ function App() {
 
   const getExpertInstructions = (expertId?: string): string | undefined => {
     if (!expertId) return undefined;
-    return experts.find(e => e.id === expertId)?.instructions;
+    return experts.find(e => e.id === expertId)?.instructions ?? teamExperts.find(e => e.id === expertId)?.instructions;
   };
 
   const getToneInstructions = (): string | undefined => {
@@ -538,10 +764,32 @@ function App() {
   if (isStandaloneSearch) {
     return (
       <div className="fixed inset-0 bg-white dark:bg-gray-900">
-
+        <SearchEngine
+          onClose={() => { window.location.href = '/'; }}
+          initialQuery={standaloneSearchQuery || undefined}
+          isStandalone={true}
+          onOpenStorage={() => { window.location.href = '/?openStorage=1'; }}
+          onOpenSettings={() => { window.location.href = '/?openSettings=1'; }}
+          onOpenApiDashboard={() => { window.location.href = '/api'; }}
+          onShowTeamOverlay={() => { window.location.href = '/?openTeamOverlay=1'; }}
+        />
         <ProOverlay
           isOpen={showProOverlay}
-          onClose={() => setShowProOverlay(false)}
+          openLogin={proOverlayLogin}
+          onClose={() => { setShowProOverlay(false); setProOverlayLogin(false); }}
+          onSwitchToTeams={() => { setShowProOverlay(false); setProOverlayLogin(false); window.location.href = '/?openTeamOverlay=1'; }}
+        />
+      </div>
+    );
+  }
+
+  if (!isLoaded || !isInitialized) {
+    return (
+      <div className="fixed inset-0 bg-gray-50 dark:bg-gray-900 flex items-center justify-center overflow-hidden">
+        <img
+          src="/assets/logo/xprivo-app.png"
+          alt=""
+          className="w-16 h-16 opacity-40 animate-pulse"
         />
       </div>
     );
@@ -566,18 +814,23 @@ function App() {
         onImportChats={handleImportChats}
         selectedChatId={selectedChatId}
         onShowProOverlay={() => setShowProOverlay(true)}
+        onShowTeamOverlay={handleShowTeamOverlay}
         experts={experts}
         onUpdateExperts={handleUpdateExperts}
         onDeleteExpert={handleDeleteExpert}
         onNewChatWithExpert={handleNewChatWithExpert}
         onOpenSearchEngine={() => { setShowSearchEngine(true); setIsSidebarOpen(false); if (!isNative) window.history.pushState({ searchEngine: true }, '', '/search'); }}
         onOpenBrowser={() => { setSearchEngineOpenBrowser(true); setShowSearchEngine(true); setIsSidebarOpen(false); if (!isNative) window.history.pushState({ searchEngine: true }, '', '/search'); }}
+        onOpenApiDashboard={() => { setShowApiDashboard(true); setIsSidebarOpen(false); if (!isNative) window.history.pushState({ apiDashboard: true }, '', '/api'); }}
       />
 
       <div className="flex-1 flex flex-col lg:ml-0 overflow-hidden">
-        {(selectedChat || tempChat) ? (
+        {browserActive ? (
+          <div className="w-full h-full" />
+        ) : (selectedChat || tempChat) ? (
           <div className="w-full h-full max-w-full overflow-hidden flex flex-col">
             <Chat
+              key={selectedChatId ?? tempChat?.id}
               chat={selectedChat || tempChat!}
               onUpdateChat={handleUpdateChat}
               onDeleteChat={handleDeleteChat}
@@ -589,6 +842,7 @@ function App() {
               onUpdateExperts={handleUpdateExperts}
               onDeleteExpert={handleDeleteExpert}
               onShowProOverlay={() => setShowProOverlay(true)}
+              savedChatCount={chats.filter(c => c.id !== (selectedChat || tempChat)?.id && c.messages.length > 0).length}
               onToggleSidebar={() => setIsSidebarOpen(!isSidebarOpen)}
               isSidebarOpen={isSidebarOpen}
             />
@@ -613,7 +867,6 @@ function App() {
         )}
       </div>
 
-      {/* Workspace Editing Modal*/}
       <EditWorkspaceModal
         isOpen={showEditWorkspaceModal}
         workspace={selectedWorkspace}
@@ -650,12 +903,125 @@ function App() {
 
       <ConsentBanner />
 
+      {showSearchEngine && (
+        <SearchEngine
+          onClose={() => {
+            setShowSearchEngine(false);
+            setSearchEngineQuery('');
+            setSearchEngineOpenBrowser(false);
+            if (!isNative && window.location.pathname === '/search') window.history.replaceState({}, '', '/');
+            if (selectedChatId === null && !tempChat) handleNewChat();
+          }}
+          initialQuery={searchEngineQuery || undefined}
+          initialOpenBrowser={searchEngineOpenBrowser || undefined}
+          onOpenStorage={() => {
+            setShowSearchEngine(false);
+            setSearchEngineQuery('');
+            setSearchEngineOpenBrowser(false);
+            if (!isNative && window.location.pathname === '/search') window.history.replaceState({}, '', '/');
+            if (selectedChatId === null && !tempChat) handleNewChat();
+            setTimeout(() => window.dispatchEvent(new CustomEvent('openStorageView')), 100);
+          }}
+          onOpenSettings={() => {
+            setShowSearchEngine(false);
+            setSearchEngineQuery('');
+            setSearchEngineOpenBrowser(false);
+            if (!isNative && window.location.pathname === '/search') window.history.replaceState({}, '', '/');
+            if (selectedChatId === null && !tempChat) handleNewChat();
+            setTimeout(() => window.dispatchEvent(new CustomEvent('openSettingsView')), 100);
+          }}
+          onOpenApiDashboard={() => {
+            setShowSearchEngine(false);
+            setSearchEngineQuery('');
+            setSearchEngineOpenBrowser(false);
+            if (!isNative && window.location.pathname === '/search') window.history.replaceState({}, '', '/');
+            setShowApiDashboard(true);
+            if (!isNative) window.history.pushState({ apiDashboard: true }, '', '/api');
+          }}
+          onShowTeamOverlay={() => {
+            setShowSearchEngine(false);
+            setSearchEngineQuery('');
+            setSearchEngineOpenBrowser(false);
+            if (!isNative && window.location.pathname === '/search') window.history.replaceState({}, '', '/');
+            if (selectedChatId === null && !tempChat) handleNewChat();
+            handleShowTeamOverlay();
+          }}
+        />
+      )}
+
+      {showApiDashboard && (
+        <ApiDashboardView
+          isOpen={showApiDashboard}
+          onClose={() => {
+            setShowApiDashboard(false);
+            if (!isNative && window.location.pathname === '/api') window.history.replaceState({}, '', '/');
+            if (selectedChatId === null && !tempChat) handleNewChat();
+          }}
+        />
+      )}
 
       <ProOverlay
         isOpen={showProOverlay}
-        onClose={() => setShowProOverlay(false)}
+        openLogin={proOverlayLogin}
+        onClose={() => { setShowProOverlay(false); setProOverlayLogin(false); }}
+        onSwitchToTeams={() => { setShowProOverlay(false); setProOverlayLogin(false); handleShowTeamOverlay(); }}
       />
 
+      <OcrChoiceHost />
+      <XpFallbackHost />
+
+      <TeamBenefitsOverlay
+        isOpen={showTeamBenefits}
+        onClose={() => {
+          setShowTeamBenefits(false);
+          if (!isNative && window.location.pathname === '/team-go') window.history.replaceState({}, '', '/');
+        }}
+        onGetStarted={() => { setShowTeamBenefits(false); setShowTeamPricing(true); }}
+        onLogin={() => { setShowTeamBenefits(false); setShowTeamLogin(true); }}
+      />
+
+      <TeamPricingOverlay
+        isOpen={showTeamPricing}
+        onClose={() => setShowTeamPricing(false)}
+        onBack={() => { setShowTeamPricing(false); setShowTeamBenefits(true); }}
+      />
+
+      <TeamManageOverlay
+        isOpen={showTeamManage}
+        onClose={() => setShowTeamManage(false)}
+      />
+
+      <DocTemplateSettingsOverlay
+        isOpen={docTemplateMode !== null}
+        mode={docTemplateMode || 'own'}
+        onClose={() => setDocTemplateMode(null)}
+      />
+
+      <TeamNativeOverlay
+        isOpen={showTeamNative}
+        onClose={() => setShowTeamNative(false)}
+      />
+
+      <KeyInputOverlay
+        isOpen={showTeamLogin}
+        onClose={() => setShowTeamLogin(false)}
+        onSuccess={handleTeamLoginSuccess}
+      />
+
+      {showAppBrowser && isNative && (
+        <BrowserView
+          onClose={() => setShowAppBrowser(false)}
+          onSearchQuery={(q) => {
+            setShowAppBrowser(false);
+            setSearchEngineQuery(q);
+            setShowSearchEngine(true);
+          }}
+          initialUrl={appBrowserUrl || undefined}
+          initialTitle={appBrowserTitle || undefined}
+          initialDescription={appBrowserDescription || undefined}
+          initialFavicon={appBrowserFavicon || undefined}
+        />
+      )}
     </div>
   );
 }

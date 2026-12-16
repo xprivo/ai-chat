@@ -2,11 +2,12 @@ import React, { useState, useEffect } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { Upload, X, File, AlertCircle, CheckCircle, Loader2 } from 'lucide-react';
 import { useTranslation } from '../../hooks/useTranslation';
-import { extractTextFromFile, getFileTypeFromName } from '../../utils/fileProcessor';
+import { getFileTypeFromName } from '../../utils/fileProcessor';
+import { extractDocumentText } from '../../utils/documentExtract';
 import { FileReference } from '../../types';
 import { Button } from '../UI/Button';
 import { Input } from '../UI/Input';
-import { getPendingDroppedFile } from '../Chat/ChatInput';
+import { getPendingDroppedFile } from '../../utils/pendingFileStore';
 
 interface FileProcessorProps {
   onFileProcessed: (file: FileReference) => void;
@@ -87,7 +88,6 @@ export function FileProcessor({ onFileProcessed, onClose, existingFileNames, cha
 
   const handleFileSelect = (file: File) => {
     setSelectedFile(file);
-    // Generate initial filename without extension and spaces
     const baseName = file.name.split('.')[0].replace(/[^a-zA-Z0-9_]/g, '_');
     setFileName(baseName);
     setError('');
@@ -125,7 +125,6 @@ export function FileProcessor({ onFileProcessed, onClose, existingFileNames, cha
     setProcessingStatus(t('initializing'));
 
     try {
-      // Update status based on file type
       const fileType = getFileTypeFromName(selectedFile.name);
       switch (fileType) {
         case 'pdf':
@@ -141,7 +140,7 @@ export function FileProcessor({ onFileProcessed, onClose, existingFileNames, cha
           setProcessingStatus(t('processingFile'));
       }
       
-      const content = await extractTextFromFile(selectedFile);
+      const content = await extractDocumentText(selectedFile);
       
       if (!content || content.length < 1) {
         setError(t('notPossibleToExtractContent'));
@@ -149,7 +148,7 @@ export function FileProcessor({ onFileProcessed, onClose, existingFileNames, cha
         return;
       }
 
-      if (content.length > 80000) {
+      if (content.length > 400000) {
         setError(t('fileSizeTooBig'));
         setIsProcessing(false);
         return;
@@ -167,7 +166,6 @@ export function FileProcessor({ onFileProcessed, onClose, existingFileNames, cha
       onFileProcessed(fileRef);
       setSuccess(true);
       
-      // Auto-add mention to chat input after successful processing
       setTimeout(() => {
         if ((window as any).addMentionToInput) {
           (window as any).addMentionToInput(fileName.trim());
@@ -175,6 +173,10 @@ export function FileProcessor({ onFileProcessed, onClose, existingFileNames, cha
         onClose();
       }, 1000);
     } catch (err) {
+      if (err instanceof Error && err.name === 'OcrCancelled') {
+        setIsProcessing(false);
+        return;
+      }
       console.error('File processing error:', err);
       setError(err instanceof Error ? err.message : t('notPossibleToExtractContent'));
     } finally {

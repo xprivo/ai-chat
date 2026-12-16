@@ -1893,6 +1893,11 @@
 │  ├─ publisher: Sindre Sorhus
 │  ├─ email: sindresorhus@gmail.com
 │  ├─ url: https://sindresorhus.com
+├─ openai@7.75.0
+│  ├─ licenses: Apache-2.0
+│  ├─ repository: https://github.com/openai/openai-node
+│  ├─ publisher: OpenAI
+│  ├─ email: support@openai.com
 ├─ option@0.2.4
 │  ├─ licenses: BSD-2-Clause
 │  ├─ repository: https://github.com/mwilliamson/node-options
@@ -2042,6 +2047,10 @@
 │  ├─ repository: https://github.com/gkz/prelude-ls
 │  ├─ publisher: George Zahariev
 │  ├─ email: z@georgezahariev.com
+├─ privatemode-ai@1.58.0
+│  ├─ licenses: MIT
+│  ├─ repository: https://github.com/edgelesssys/continuum
+│  ├─ publisher: Edgeless Systems GmbH
 ├─ process-nextick-args@2.0.1
 │  ├─ licenses: MIT
 │  ├─ repository: https://github.com/calvinmetcalf/process-nextick-args

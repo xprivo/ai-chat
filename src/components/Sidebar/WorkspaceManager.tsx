@@ -93,7 +93,6 @@ export function WorkspaceManager({
 
   const handleRemoveChats = () => {
     setShowEditMenu(false);
-    // Dispatch event to show remove chats modal at App level
     window.dispatchEvent(new CustomEvent('showRemoveChatsModal', {
       detail: { workspace, chats }
     }));
@@ -258,7 +257,6 @@ export function WorkspaceManager({
         </Portal>
       )}
 
-      {/* Delete Workspace Confirmation Modal */}
       <Modal
         isOpen={showDeleteConfirm}
         onClose={() => setShowDeleteConfirm(false)}

@@ -1,73 +1,107 @@
 <div align="center"> <img src="../../blob/main/public/assets/appassets/xprivo-octopus-blind-min.webp" width="200" alt="xPrivo Mascot" /> </div>
 
-# xPrivo - Privacy-First AI Chat
+# xPrivo - Privacy-First AI Chat and Search
 
-xPrivo is an open-source AI chat interface and an alternative to ChatGPT/Perplexity that prioritises privacy and control. Chat with xPrivo or any local or external AI model by adding your own API keys. Organise your conversations in workspaces and keep everything local and private. No account is required! Plug-and-play architecture.
+**(NEW) EUCALYPTUS - xPrivo 5.0** is here. Our biggest release so far, with many new features, improvements and fixes for known bugs. See [What is new in 5.0](https://xprivo.com/blog/en/xprivo-5-eucalyptus/).
 
-By default, most AI assistants use your chats for training and analysis. Even if you opt out of training, your chats will still be anonymised and used for analytics, so you lose control of your valuable thoughts, business ideas and more. By default, xPrivo is private and log-free. You can stay fully worry-free.
+xPrivo is an open-source AI chat interface and an independent privacy-first search engine. Use it as a ChatGPT, Perplexity, Gemini or Mistral alternative that puts privacy and control first, or use xPrivo Search as a Google alternative with classic links and no AI. Chat with the pre-configured xPrivo models or connect any local or external AI model with your own API keys. Organise your conversations in workspaces. No account is required.
 
-**Try it now at [xprivo.com](https://xprivo.com)** - Use our pre-configured xPrivo model. We use trusted EU-based partners and the best model for your requests, such as GPT-OSS, Mistral 3, DeepSeek V3.2 or Llama, all of which have a zero-logging guarantee. You can also add your own AI providers with custom API keys or self-host for complete control.
+xPrivo is built for end-to-end encrypted chat sync across your devices with quantum-resistant encryption, and for end-to-end encrypted inference with attestation on confidential computing hardware. Your keys are created on your device, so the server only handles data it cannot read.
 
-**Hosted Solution Benefits:**
+Most AI assistants use your chats for training and analysis, and many store them for months "to monitor abuse" not knowing what will actually happen with your private thoughts/fears/ideas and with increasing amount of attacks these chats are more open to leaks than ever before. Even with an opt-out, chats are often anonymised and kept for analytics. xPrivo is private and log-free by default, so your ideas, documents and business data stay yours. What isn't saved, can't be leaked.
 
-- Free Tier: Daily request quota with occasional non-personalized, non-intrusive ads from vetted partners. Web access.
+**Try the AI chat now at [xprivo.com](https://xprivo.com).** Use our pre-configured xPrivo model, which picks a suitable model for each request from trusted EU-based partners, for example Kolibri-1 from Aleph Alpha, Mistral, DeepSeek, GLM, Kimi, Minimax and Qwen, all with a zero-logging guarantee. You can also add your own AI providers with custom API keys or self-host for complete control.
 
-- PRO Upgrade: Unlimited daily requests and ad-free experience
+**Hosted solution**
 
-- Privacy-First Authentication: No account creation required. You receive a unique license key that serves as your identifier while keeping all chat history exclusively on your local device
+- Free tier: Daily request quota with occasional non-personalised, non-intrusive ads from vetted partners. Web access included.
+- PRO: Higher limits, ad-free experience, access to PRO models for complex tasks and exclusive features such as Zero Trust Mode, audio mode, deeper online research and so on.
+- Privacy-first authentication: No account creation. You receive a licence key that serves as your identifier, and your chat history stays on your own devices unless you turn on encrypted sync.
 
+**Sponsorship and donations**
 
-**Become a Sponsor / Gain visibility on xPrivo**
+Support xPrivo to help us keep the service free and reach our users through carefully selected, non-personalised, non-intrusive advertising.
 
-Support xPrivo to help us keep the service free and reach our user base through carefully selected, non-personalized, non-intrusive advertising. Gain visibility within our community without compromising privacy or user experience. 
-
-**[Learn more about sponsorship / advertising.](https://www.xprivo.com/mission/#sponsor)**
-
+- [Learn more about sponsorship and advertising](https://www.xprivo.com/mission/#sponsor)
+- [Learn more about donations](https://www.xprivo.com/donate)
 
 Big sponsors:
-* [Hetzner](https://www.xprivo.com/partnerlink/hetzner) - Server, cloud & hosting
-* [Bunny](https://www.xprivo.com/partnerlink/bunny) - CDN, DDOS protection, S3 buckets & DNS
-* [Ionos](https://www.xprivo.com/partnerlink/ionos-ai) - Domains & web hosting
+* [Bunny](https://www.xprivo.com/partnerlink/bunny) - CDN, DDoS protection, S3 buckets and DNS
+* [Ionos](https://www.xprivo.com/partnerlink/ionos-ai) - Domains and web hosting
+
+---
+
+## What is new in 5.0 (Eucalyptus)
+
+### Security and privacy
+- **Private Mode**: End-to-end encrypted inference with remote attestation on confidential computing. Prompts are encrypted in your browser and only decrypted inside the verified environment.
+- **Encrypted chat models**: Additional models with an encrypted transport between your device and the xPrivo gateway.
+- **Encrypted multi-device sync**: Sync chats, experts, settings and files across devices. Data is encrypted on your device with before it leaves it. Symmetric encryption of this kind is considered resistant to known quantum attacks, and the sync path uses no public-key exchange.
+- **PII redaction (PRO)**: Optionally hide personal data in your prompts before they reach the model.
+
+### Teams
+- **Team Storage**: Encrypted shared folders with a team key, groups and per-group permissions. The server never sees folder contents or keys.
+- **Team experts**: Share specialised assistants with the whole team or selected groups.
+- **Team document template**: Admins can publish one PDF and Word template for all members.
+
+### Documents and files
+- **PDF and Word export with templates**: Save your logo, header and footer once and reuse them for every download. Fixed earlier PDF and Word formatting issues.
+
+### Chat and search
+- **Memory and location**: Optional, locally controlled personalisation.
+- **Thinking blocks, citations and URL context**: See how an answer was formed, check sources and add web pages to a chat.
+- **Image support**: Attach and recall images in conversations.
+- **Chat defaults and sorting**: Set default behaviour once, search across all chats and sort experts.
 
 ---
 
 ## Why xPrivo?
 
-xPrivo is designed for users who want a powerful AI chat experience without compromising on privacy:
+xPrivo is for people who want a powerful AI chat without giving up privacy:
 
-- **Privacy-First**: All data stored locally in your browser. No servers, no tracking
-- **Provider Agnostic**: Connect to any OpenAI-compatible API endpoint
-- **No Account Required**: Start chatting immediately with your own API keys
-- **Full Control**: Self-host or use our hosted version at xprivo.com
-- **Customizable**: Brand it and theme it the way you like it
+- **Privacy-first**: Chats are stored locally in your browser by default. Sync is optional and end-to-end encrypted.
+- **Verifiable**: Open source, with attested confidential computing in Zero Trust Mode.
+- **Provider agnostic**: Connect any OpenAI-compatible API endpoint.
+- **No account required**: Start chatting immediately.
+- **Full control**: Self-host or use the hosted version at [xprivo.com](https://xprivo.com).
+- **Customisable**: Brand it and theme it the way you like.
 
-Whether you're a developer, researcher, or privacy-conscious user, xPrivo provides a clean, modern interface for interacting with AI models on your terms.
+Whether you are a developer, researcher, team or privacy-conscious user, xPrivo gives you a clean, modern interface for working with AI models on your terms.
 
 ---
 
 ## Features
 
-### Core Functionality
-- **Modern chat interface** with real-time streaming responses
-- **Connect any AI provider**: Local models or OpenAI, Anthropic and more if needed
-- **Dark/light mode** with automatic detection
-- **Multi-language support**: English, French, German, Hindi, and more
+### Core
+- Modern chat interface with real-time streaming responses
+- Connect any AI provider: local models, OpenAI, Anthropic and more
+- Dark and light mode with automatic detection
+- Multi-language interface, including English, French, German and Hindi
 
-### Advanced Capabilities
-- **File processing**: Upload and discuss PDF, CSV, Excel, and DOC files with @mention system (complex PDFs are still a problem as of now)
-- **Workspaces**: Organize conversations with custom instructions
-- **AI Experts**: Create specialized assistants with custom knowledge
-- **Web search integration**: Real-time information retrieval
-- **Import/Export**: Transfer conversations between devices
-- **Tone preferences**: Personalize AI response styles
+### Advanced
+- File processing: Upload and discuss PDF, CSV, Excel, Word and image files with the @mention system, with optional OCR for scanned PDFs
+- Workspaces with custom instructions
+- AI Experts: Specialised assistants with custom knowledge, shareable with teams
+- Web search with source citations
+- Import and export of conversations
+- Tone preferences for response style
 
-### User Experience
-- **Fully responsive** design for mobile and desktop
-- **Fast and lightweight** - no bloat and kept minimalistic
-- **Customizable branding** and assistant icons
-- **Accessible** from anywhere via [xprivo.com](https://xprivo.com)
+### User experience
+- Fully responsive design for mobile and desktop
+- Fast and lightweight, with a minimalistic interface
+- Customisable branding and assistant icons
+- Available anywhere at [xprivo.com](https://xprivo.com)
 
 ---
+
+## Run it locally
+
+```bash
+npm install --legacy-peer-deps
+npm run dev
+```
+
+The `--legacy-peer-deps` flag is needed because of a peer dependency conflict between ESLint and one of its plugins. The file `public/privatemode.wasm` is required for Private Mode and is part of the repository.
 
 ## Quick Start / Installation
 
@@ -143,6 +177,14 @@ In the chat interface, go to **Settings > Configure AI Models & Endpoints** and 
 - **Model**: `llama-3.3` (or your chosen model)
 
 You need to route the models to the correct AI provider in the backend.
+
+---
+
+## Self-Hosting Encrypted Sync
+
+xPrivo syncs chats, experts, settings and files between your devices, encrypted in your browser before they are uploaded. You can run the sync endpoint yourself with your own S3 compatible storage. The [`backend`](backend) folder contains it as a single Node.js file ([`cloudsync-os.js`](backend/auth/cloudsync-os.js)) with no database and no dependencies.
+
+See the [setup guide](backend/README.md) for configuration, the required bucket CORS rule and how to connect the app.
 
 ---
 
@@ -243,7 +285,7 @@ See the **[Backend Proxy Setup](#-backend-proxy-setup)** section above to proxy 
 
 ## License
 
-This project is licensed under the **AGPLv3 License** - see the [LICENSE](LICENSE) file for details.
+xPrivo is licensed under AGPL-3.0-or-later, see [LICENSE](LICENSE). Third-party licences are listed in [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt).
 
 ---
 

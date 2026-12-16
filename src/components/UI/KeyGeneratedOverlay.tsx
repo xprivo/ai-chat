@@ -66,7 +66,7 @@ export function KeyGeneratedOverlay({ isOpen, onClose, generatedKey, skipPayment
         ></div>
         
         <div 
-          className="relative bg-white dark:bg-gray-900 rounded-2xl shadow-2xl max-w-lg w-full border border-gray-200 dark:border-gray-700"
+          className="relative bg-white dark:bg-gray-900 rounded-2xl shadow-2xl max-w-lg w-full max-h-[85vh] overflow-y-auto border border-gray-200 dark:border-gray-700"
           onClick={(e) => e.stopPropagation()}
         >
           {!isLoading && (

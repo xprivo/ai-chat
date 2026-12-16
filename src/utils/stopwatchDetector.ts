@@ -111,11 +111,8 @@ export function parseTimerDuration(query: string): ParsedTimerDuration | null {
   let hours = 0, minutes = 0, seconds = 0;
   let found = false;
 
-  // hr: sat/sati, cs: hodin/hodiny, el: ώρα/ώρες, sl: ur/ure, bg: час/часа
   const hMatch = q.match(/(\d+)\s*(?:h(?:our|ours|r|rs)?|stunden?|heure?s?|hora?s?|uur|godzin[ay]?|sat[i]?|hodin[ay]?|ώρ[αες]+|ur[ae]?|час(?:а|ове)?)/i);
-  // hr/cs/sl: minut/minuta, el: λεπτ, bg: минут
   const mMatch = q.match(/(\d+)\s*(?:m(?:in(?:ute|utes|s)?)?|minuten?|minutes?|minuto?s?|minut[ayi]?|λεπτ[όά]+|минут[аи]?)/i);
-  // hr/cs/sl: sekund/sekunda, el: δευτερόλεπτ, bg: секунд
   const sMatch = q.match(/(\d+)\s*(?:s(?:ec(?:ond|onds|s)?)?|sekunden?|seconde?s?|segundo?s?|sekund[ayi]?|δευτερόλεπτ[οα]+|секунд[аи]?)/i);
 
   if (hMatch) { hours = parseInt(hMatch[1]); found = true; }

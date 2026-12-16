@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { Settings, Trash2, FileText, Menu, SmilePlus } from 'lucide-react';
+import { Settings, Trash2, FileText, Menu, SmilePlus, Code, Copy, Check } from 'lucide-react';
 import { useTranslation } from '../../hooks/useTranslation';
+import { useAISettings } from '../../hooks/useLocalStorage';
 import { Chat, Workspace, Expert } from '../../types';
 import { ChatSettings } from './ChatSettings';
 import { FileManager } from './FileManager';
@@ -9,6 +10,7 @@ import { Button } from '../UI/Button';
 import { ExpertsOverlay } from '../Experts/ExpertsOverlay';
 import { ExpertEditModal } from '../Experts/ExpertEditModal';
 import { ExpertLimitOverlay } from '../UI/ExpertLimitOverlay';
+import { useTeamExperts } from '../../utils/teamShare';
 
 import { getTonePreference, getToneNotificationRead } from '../../utils/toneStorage';
 
@@ -60,6 +62,103 @@ export function ChatHeader({
   const [showExpertLimitOverlay, setShowExpertLimitOverlay] = useState(false);
   const [selectedToneId, setSelectedToneId] = useState<string | null>(null);
   const [toneNotificationRead, setToneNotificationRead] = useState(true);
+  const [showCodeModal, setShowCodeModal] = useState(false);
+  const { aiSettings } = useAISettings();
+
+  const currentModelEndpoint = aiSettings.endpoints.find(ep => ep.models.includes(aiSettings.selectedModel));
+  const isApiModel = currentModelEndpoint?.url === 'https://api.xprivo.com/v1/chat/completions';
+
+  const handleUpdateExtraBody = (extraBody: string) => {
+    const updatedChat = { ...chat, extraBody, updatedAt: new Date() };
+    onUpdateChat(updatedChat);
+  };
+
+const [codeTab, setCodeTab] = useState<'curl' | 'python'>('curl');
+  const [copiedCode, setCopiedCode] = useState(false);
+
+  const getExportPayload = () => {
+    const msgs: any[] = [];
+    if (chat.systemPrompt) {
+        msgs.push({ role: 'system', content: chat.systemPrompt });
+    }
+    chat.messages.forEach(m => {
+        if (m.role === 'user') {
+            const hasDirectImages = m.images && m.images.length > 0;
+            const mentions = m.content.match(/@(\w+)/g) || [];
+            const mentionedImageNames = mentions.map(mn => mn.slice(1)).filter(name => !!images[`${chat.id}_image_${name}`]);
+            const hasImages = hasDirectImages || mentionedImageNames.length > 0;
+
+            if (hasImages || m.audio) {
+                const content: any[] = [{ type: 'text', text: m.content }];
+                if (hasDirectImages) {
+                    (m.images || []).forEach(() => {
+                        content.push({ type: 'image_url', image_url: { url: 'data:image/jpeg;base64,iVBORw0...example...CB0C8AAAAASUVORK5CYII=' } });
+                    });
+                }
+                mentionedImageNames.forEach(() => {
+                    content.push({ type: 'image_url', image_url: { url: 'data:image/jpeg;base64,iVBORw0...example...CB0C8AAAAASUVORK5CYII=' } });
+                });
+                if (m.audio) {
+                    content.push({ type: 'input_audio', input_audio: { data: '<base64-audio-data>', format: m.audio.format } });
+                }
+                msgs.push({ role: m.role, content });
+            } else {
+                msgs.push({ role: m.role, content: m.content });
+            }
+        } else {
+            msgs.push({ role: m.role, content: m.content });
+        }
+    });
+
+    const payload: any = {
+      stream: chat.jsonOutput ? false : (chat.stream ?? true),
+      temperature: chat.temperature ?? 0.6,
+    };
+    if (chat.maxTokens && chat.maxTokens > 0) payload.max_tokens = chat.maxTokens;
+
+    if (chat.jsonOutput) {
+      if (chat.jsonSchema && chat.jsonSchema.trim()) {
+        try {
+          payload.response_format = { type: 'json_schema', json_schema: { name: 'custom_schema', strict: true, schema: JSON.parse(chat.jsonSchema) } };
+        } catch (e) {
+          payload.response_format = { type: 'json_object' };
+        }
+      } else {
+        payload.response_format = { type: 'json_object' };
+      }
+    }
+
+    let eb: any = {};
+    try { eb = JSON.parse(chat.extraBody || '{}'); } catch(e){}
+    const exportExtraBody: any = {};
+    if (eb.web_search) exportExtraBody.web_search = eb.web_search;
+    if (eb.include_citation) exportExtraBody.include_citation = eb.include_citation;
+    if (eb.url_context) exportExtraBody.url_context = eb.url_context;
+    if (eb.pii_fields) exportExtraBody.pii_fields = eb.pii_fields;
+    if (eb.output_full_redacted_text) exportExtraBody.output_full_redacted_text = eb.output_full_redacted_text;
+    if (Object.keys(exportExtraBody).length > 0) payload.extra_body = exportExtraBody;
+    if (eb.reasoning_effort && eb.reasoning_effort !== 'off') payload.reasoning_effort = eb.reasoning_effort;
+
+    payload.model = aiSettings.selectedModel;
+    payload.messages = msgs;
+    return payload;
+  };
+
+  const getCurlSnippet = () => {
+    const payload = getExportPayload();
+    return `curl -H "Authorization: ${currentModelEndpoint?.authorization || 'Bearer <token>'}" \\\n-H "Content-Type: application/json" \\\n-d '${JSON.stringify(payload, null, 2)}' \\\n-X POST ${currentModelEndpoint?.url || 'https://api.xprivo.com/v1/chat/completions'}`;
+  };
+
+  const getPythonSnippet = () => {
+    const payload = getExportPayload();
+    return `import requests, json\n\nurl = "${currentModelEndpoint?.url || 'https://api.xprivo.com/v1/chat/completions'}"\nheaders = {\n    "Authorization": "${currentModelEndpoint?.authorization || 'Bearer <token>'}",\n    "Content-Type": "application/json"\n}\ndata = ${JSON.stringify(payload, null, 4)}\n\nresponse = requests.post(url, headers=headers, json=data, stream=${payload.stream ? 'True' : 'False'})\nif data.get("stream"):\n    for line in response.iter_lines():\n        if line:\n            print(line.decode("utf-8"))\nelse:\n    print(response.json())`;
+  };
+
+  const handleCopyCode = () => {
+    navigator.clipboard.writeText(codeTab === 'curl' ? getCurlSnippet() : getPythonSnippet());
+    setCopiedCode(true);
+    setTimeout(() => setCopiedCode(false), 2000);
+  };
 
   useEffect(() => {
     const loadToneState = async () => {
@@ -88,8 +187,9 @@ export function ChatHeader({
   };
 
   const isWorkspaceChat = !!chat.workspaceId;
-  const selectedExpert = chat.expertId ? experts.find(e => e.id === chat.expertId) : null;
-  const hasExpert = !!chat.expertId;
+  const teamExperts = useTeamExperts();
+  const selectedExpert = chat.expertId ? (experts.find(e => e.id === chat.expertId) || teamExperts.find(e => e.id === chat.expertId)) : null;
+  const hasExpert = !!chat.expertId && (!chat.expertId.startsWith('tm:') || !!selectedExpert);
 
   const handleExpertButtonClick = () => {
     setShowExpertsOverlay(true);
@@ -180,18 +280,24 @@ export function ChatHeader({
           )}
 
           {!isWorkspaceChat && (
-            <button
-              onClick={handleExpertButtonClick}
-              className="relative p-1.5 sm:p-2 text-gray-500 hover:text-gray-700 dark:hover:text-gray-300 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
-              title="Expert"
-            >
-              <SmilePlus size={18} className="sm:w-5 sm:h-5" />
-              {hasExpert && (
-                <span className="absolute -top-0.5 -right-0.5 sm:-top-1 sm:-right-1 bg-red-500 text-white text-xs rounded-full w-4 h-4 sm:w-5 sm:h-5 flex items-center justify-center text-xs">
-                  1
-                </span>
-              )}
-            </button>
+            isApiModel ? (
+              <button onClick={() => setShowCodeModal(true)} className="p-1.5 sm:p-2 text-gray-500 hover:text-gray-700 dark:hover:text-gray-300 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors" title="Export Code">
+                 <Code size={18} className="sm:w-5 sm:h-5" />
+              </button>
+            ) : (
+              <button
+                onClick={handleExpertButtonClick}
+                className="relative p-1.5 sm:p-2 text-gray-500 hover:text-gray-700 dark:hover:text-gray-300 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
+                title="Expert"
+              >
+                <SmilePlus size={18} className="sm:w-5 sm:h-5" />
+                {hasExpert && (
+                  <span className="absolute -top-0.5 -right-0.5 sm:-top-1 sm:-right-1 bg-red-500 text-white text-xs rounded-full w-4 h-4 sm:w-5 sm:h-5 flex items-center justify-center text-xs">
+                    1
+                  </span>
+                )}
+              </button>
+            )
           )}
 
           <button
@@ -211,21 +317,41 @@ export function ChatHeader({
           </button>
         </div>
       </div>
+<Modal
+            isOpen={showSettings}
+            onClose={() => setShowSettings(false)}
+            title={t('chatSettings')}
+          >
+            <ChatSettings
+              chat={chat}
+              temperature={chat.temperature ?? 0.2}
+              onUpdateChatTitle={onUpdateChatTitle}
+              onUpdateTemperature={onUpdateTemperature}
+              onUpdateSystemPrompt={onUpdateSystemPrompt}
+              onUpdateExtraBody={handleUpdateExtraBody}
+              onUpdateChat={onUpdateChat}
+              onClose={() => setShowSettings(false)}
+            />
+          </Modal>
 
-      <Modal
-        isOpen={showSettings}
-        onClose={() => setShowSettings(false)}
-        title={t('chatSettings')}
-      >
-        <ChatSettings
-          chat={chat}
-          temperature={chat.temperature ?? 0.2}
-          onUpdateChatTitle={onUpdateChatTitle}
-          onUpdateTemperature={onUpdateTemperature}
-          onUpdateSystemPrompt={onUpdateSystemPrompt}
-          onClose={() => setShowSettings(false)}
-        />
-      </Modal>
+          <Modal isOpen={showCodeModal} onClose={() => setShowCodeModal(false)} title="Export Code">
+            <div className="mt-4 border border-gray-200 dark:border-gray-800 rounded-lg overflow-hidden bg-[#1e1e1e]">
+              <div className="flex items-center justify-between bg-[#2d2d2d] px-3 py-2 border-b border-[#404040]">
+                <div className="flex items-center gap-1">
+                  <button onClick={() => setCodeTab('curl')} className={`px-3 py-1 text-xs font-medium rounded-md transition-colors ${codeTab === 'curl' ? 'bg-[#404040] text-white' : 'text-gray-400 hover:text-gray-200'}`}>cURL</button>
+                  <button onClick={() => setCodeTab('python')} className={`px-3 py-1 text-xs font-medium rounded-md transition-colors ${codeTab === 'python' ? 'bg-[#404040] text-white' : 'text-gray-400 hover:text-gray-200'}`}>Python</button>
+                </div>
+                <button onClick={handleCopyCode} className="p-1.5 text-gray-400 hover:text-white transition-colors" title="Copy Code">
+                  {copiedCode ? <Check size={14} className="text-emerald-400" /> : <Copy size={14} />}
+                </button>
+              </div>
+              <div className="p-4 overflow-x-auto max-h-96">
+                <pre className="text-[11px] font-mono leading-relaxed text-[#d4d4d4] m-0 whitespace-pre-wrap">
+                  <code>{codeTab === 'curl' ? getCurlSnippet() : getPythonSnippet()}</code>
+                </pre>
+              </div>
+            </div>
+          </Modal>
 
       <Modal
         isOpen={showFiles}
@@ -271,6 +397,7 @@ export function ChatHeader({
         onDeselectExpert={handleDeselectExpert}
         onEditExpert={handleEditExpert}
         onCreateExpert={handleCreateExpert}
+        teamExperts={teamExperts}
       />
 
       <ExpertEditModal

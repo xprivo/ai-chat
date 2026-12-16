@@ -1,5 +1,5 @@
 import React from 'react';
-import { X, AlertCircle, Crown, ShieldCheck, Zap } from 'lucide-react';
+import { X, AlertCircle, Crown, ShieldCheck, Zap, ArrowBigUpDash } from 'lucide-react';
 import { Portal } from './Portal';
 import { useTranslation } from '../../hooks/useTranslation';
 
@@ -11,6 +11,7 @@ interface ErrorOverlayProps {
   onClose: () => void;
   onShowPro?: () => void;
   icon?: string;
+  proButtonStyle?: 'default' | 'pro';
 }
  
 export function ErrorOverlay({ 
@@ -20,7 +21,8 @@ export function ErrorOverlay({
   showProButton = false, 
   onClose, 
   onShowPro,
-  icon = 'warning'
+  icon = 'warning',
+  proButtonStyle = 'default'
 }: ErrorOverlayProps) {
   if (!isOpen) return null;
   const { t } = useTranslation();
@@ -63,6 +65,10 @@ export function ErrorOverlay({
             ) : icon === 'protected' ? ( 
                  <div className="w-20 h-20 bg-green-100 dark:bg-green-900/30 rounded-full flex items-center justify-center mx-auto mb-4">
                     <ShieldCheck className="w-14 h-14 text-green-600 dark:text-green-400" />
+                  </div>
+           ) : icon === 'upgrade' ? ( 
+                 <div className="w-20 h-20 bg-green-100 dark:bg-green-900/30 rounded-full flex items-center justify-center mx-auto mb-4">
+                    <ArrowBigUpDash className="w-14 h-14 text-green-600 dark:text-green-400" />
                   </div>
             ) : (
                   <div className="w-16 h-16 bg-green-100 dark:bg-green-900/30 rounded-full flex items-center justify-center mx-auto mb-4">
@@ -114,7 +120,9 @@ export function ErrorOverlay({
               {showProButton && (
                 <button
                   onClick={handleProClick}
-                  className="px-6 py-3 bg-gradient-to-r from-purple-600 to-blue-600 hover:from-purple-700 hover:to-blue-700 text-white font-semibold rounded-lg transition-all duration-200 transform hover:scale-[1.02] shadow-lg hover:shadow-xl flex items-center gap-2"
+                  className={proButtonStyle === 'pro'
+                    ? 'px-6 py-3 bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 dark:from-[#d9a420] dark:to-[#bc890d] dark:hover:from-[#c4931b] dark:hover:to-[#a87a0b] text-white font-bold rounded-xl transition-all duration-200 transform hover:scale-[1.02] shadow-md hover:shadow-lg flex items-center gap-2'
+                    : 'px-6 py-3 bg-gradient-to-r from-purple-600 to-blue-600 hover:from-purple-700 hover:to-blue-700 text-white font-semibold rounded-lg transition-all duration-200 transform hover:scale-[1.02] shadow-lg hover:shadow-xl flex items-center gap-2'}
                 >
                   <Crown className="w-4 h-4" />
                   {t('discover_pro')}

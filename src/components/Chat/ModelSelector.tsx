@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { ChevronDown, Check, X, Zap, Brain } from 'lucide-react';
+import { ChevronDown, Check, X, Zap, Brain, Volume2, Mic } from 'lucide-react';
 import { Portal } from '../UI/Portal';
 import { useTranslation } from '../../hooks/useTranslation';
 import { AISettings } from '../../types';
@@ -46,7 +46,7 @@ export function ModelSelector({ selectedModel, onModelChange, aiSettings }: Mode
   const allModels = getAllModels();
 
   const handleModelSelect = (model: string, metadata?: any) => {
-    if (metadata?.ispremium && !hasProKey) {
+    if (metadata?.ispremium && !hasProKey && !metadata?.is_private_mode) {
       setShowUpgradeOverlay(true);
       return;
     }
@@ -66,7 +66,6 @@ export function ModelSelector({ selectedModel, onModelChange, aiSettings }: Mode
         <ChevronDown size={14} />
       </button>
 
-      {/* Model Selection Modal */}
       {showModelSelector && (
         <Portal>
           <div 
@@ -98,9 +97,11 @@ export function ModelSelector({ selectedModel, onModelChange, aiSettings }: Mode
                     <div className="space-y-1 p-2">
                       {endpoint.models.map((model) => {
                         const metadata = endpoint.modelMetadata?.[model];
-                        const isPremium = metadata?.ispremium || false;
+                        const isPremium = metadata?.is_private_mode ? metadata?.uses_pro_model === true : (metadata?.ispremium || false);
                         const logoUrl = metadata?.logo_url || '';
                         const isReasoning = metadata?.reasoning || false;
+                        const isAudio = metadata?.capabilities?.audio === true || metadata?.audio === true || model === 'xprivo';
+                        const isTranscribeOnly = metadata?.transcribeOnly === true || model === 'whisper-3-large';
                         const displayName = metadata?.name || model;
 
                         return (
@@ -123,7 +124,12 @@ export function ModelSelector({ selectedModel, onModelChange, aiSettings }: Mode
                               {isReasoning && (
                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-purple-100 text-purple-700 dark:bg-purple-500/20 dark:text-purple-400 flex-shrink-0">
                                   <Brain size={12} />
-                                  {t('reasoning_model')}
+                                </span>
+                              )}
+                              {isAudio && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-400 flex-shrink-0">
+                                  <Mic size={12} />
+                                 {isTranscribeOnly && 'STT'}
                                 </span>
                               )}
                               {isPremium && (
@@ -202,4 +208,4 @@ export function ModelSelector({ selectedModel, onModelChange, aiSettings }: Mode
       )}
     </>
   );
-}
+} 

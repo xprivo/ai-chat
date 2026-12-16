@@ -95,7 +95,6 @@ export async function getBookmarks(): Promise<BrowserTab[]> {
   if (!raw) return [];
   try { 
       let b: BrowserTab[] = JSON.parse(raw);
-      // Sort by position on load to respect user order
       return b.sort((a, b) => (a.position || 0) - (b.position || 0));
   } catch { return []; }
 }
@@ -131,7 +130,7 @@ export async function addBookmark(tab: BrowserTab): Promise<BrowserTab[]> {
 export async function removeBookmark(url: string): Promise<BrowserTab[]> {
   const bookmarks = await getBookmarks();
   const filtered = bookmarks.filter(b => b.url !== url);
-  await saveBookmarks(filtered); // Will auto-reindex positions via saveBookmarks
+  await saveBookmarks(filtered);
   return filtered;
 }
 
@@ -153,46 +152,32 @@ export function isValidUrl(input: string): boolean {
   if (!input) return false;
   const trimmed = input.trim();
 
-  // Check for Spaces (If it has spaces, it's definitely a search)
   if (/\s/.test(trimmed)) return false;
 
-  // Explicit Protocol or Localhost or IP Address -> ALWAYS URL
-  // Matches: http://, https://, ftp://, file://, localhost, 192.168.1.1
   if (/^(https?:\/\/|ftp:\/\/|file:\/\/|localhost|(\d{1,3}\.){3}\d{1,3})/.test(trimmed)) {
     try { new URL(trimmed); return true; } catch { return false; }
   }
 
-  // "Lazy" Domain Check (User typed "google.com" without http)
-  // We check against a whitelist of common TLDs to prevent "school.pdf" or "user.name" 
-  // from being treated as websites.
   const commonTLDs = [
     'com', 'net', 'org', 'edu', 'gov', 'mil', 'int', 'info', 'biz', 'name', 'pro',
     'io', 'co', 'app', 'dev', 'ai', 'me', 'tv', 'online', 'store', 'tech', 'site', 'xyz', 'cloud', 'blog',
     'de', 'ch', 'at', 'eu', 'uk', 'fr', 'it', 'es', 'nl', 'pl', 'ru', 'br', 'jp', 'cn', 'in', 'au', 'ca', 'us', 'be', 'lu'
   ];
 
-  // Regex looks for: string + dot + string (2+ chars)
-  // e.g., match[0] = "google.com", match[4] = "com"
   const domainRegex = /^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*\.([a-zA-Z]{2,})$/;
   const match = trimmed.match(domainRegex);
 
   if (match) {
     const tld = match[match.length - 1].toLowerCase();
     
-    // Exception: If the TLD is explicitly in our whitelist, it's a URL.
     if (commonTLDs.includes(tld)) {
       return true;
     }
   }
-
-  // If it didn't pass the specific checks above, treat it as a Search Query.
   return false;
 }
 
 export function normalizeUrl(input: string): string {
-  // If it's already a protocol, return as is
   if (/^https?:\/\//i.test(input) || /^file:\/\//i.test(input)) return input;
-  
-  // Otherwise, default to https
   return `https://${input}`;
 }

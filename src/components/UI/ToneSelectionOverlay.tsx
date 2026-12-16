@@ -155,9 +155,6 @@ export function ToneSelectionOverlay({
              {tones.map((tone) => {
                const IconComponent = getIconComponent(tone.icon);
                const isSelected = localSelectedToneId === tone.id;
-
-               // Dynamically generating the translation key based on the ID.
-               // e.g., 'standard' -> 'tone_standard_title'
                const translatedTitle = t(`tone_${tone.id}_title`);
                const translatedDesc = t(`tone_${tone.id}_desc`);
 

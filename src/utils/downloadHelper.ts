@@ -37,7 +37,6 @@ export async function downloadFile(
       throw error;
     }
   } else {
-    // Web - use traditional download
     const dataBlob = new Blob([content], { type: mimeType });
     const link = document.createElement('a');
     link.href = URL.createObjectURL(dataBlob);

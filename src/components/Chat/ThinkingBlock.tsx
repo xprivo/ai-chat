@@ -150,3 +150,4 @@ export function ThinkingBlock({ content, isStreaming = false }: ThinkingBlockPro
     </div>
   );
 }
+   

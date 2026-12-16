@@ -28,9 +28,9 @@ export function Modal({ isOpen, onClose, title, children }: ModalProps) {
         >
           <button
             onClick={onClose}
-            className="absolute top-3 right-3 sm:top-4 sm:right-4 z-10 p-1 text-gray-400 hover:text-gray-500 dark:hover:text-gray-300 transition-colors bg-white dark:bg-gray-800 rounded-full shadow-sm"
+            className="absolute top-3 right-3 sm:top-4 sm:right-4 z-10 flex-shrink-0 w-8 h-8 min-w-[2rem] min-h-[2rem] aspect-square flex items-center justify-center text-gray-400 hover:text-gray-500 dark:hover:text-gray-300 transition-colors bg-white dark:bg-gray-800 rounded-full shadow-sm"
           >
-            <X size={20} />
+            <X size={20} className="flex-shrink-0" />
           </button>
           
           <div className="flex-shrink-0 flex items-center justify-between p-4 sm:p-6 border-b border-gray-200 dark:border-gray-700">

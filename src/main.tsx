@@ -4,6 +4,7 @@ import App from './App.tsx';
 import './index.css';
 import 'katex/dist/katex.min.css';
 import { initializeCapacitor } from './utils/capacitorInit';
+import { flushPendingSync } from './utils/cloudSync';
 
 const applyInitialTheme = () => {
   const root = document.documentElement;
@@ -21,11 +22,17 @@ const applyInitialTheme = () => {
 
 };
 
-// Initialize app
+window.addEventListener('beforeunload', () => {
+  flushPendingSync();
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') {
+    flushPendingSync();
+  }
+});
+
 (async () => {
   await initializeCapacitor();
-
-  // Apply theme immediately
   applyInitialTheme();
 
   createRoot(document.getElementById('root')!).render(

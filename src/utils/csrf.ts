@@ -77,7 +77,7 @@ export class CSRFManager {
     
       const response = await fetch(SETUP_CONFIG.csrf.tokenEndpoint, {
         method: 'GET',
-        credentials: 'include', // Important for HttpOnly cookies
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json'
         }

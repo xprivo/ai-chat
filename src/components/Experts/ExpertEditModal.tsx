@@ -1,9 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { X } from 'lucide-react';
+import { X, Users } from 'lucide-react';
 import * as LucideIcons from 'lucide-react';
 import { Expert } from '../../types';
 import { AVAILABLE_EXPERT_ICONS, validateExpertLimits } from '../../utils/expertsStorage';
 import { useTranslation } from '../../hooks/useTranslation';
+import { useTeamShare } from '../../utils/teamShare';
+import { groupLabel } from '../Storage/TeamBits';
 
 interface ExpertEditModalProps {
   isOpen: boolean;
@@ -13,6 +15,7 @@ interface ExpertEditModalProps {
   onCreate?: (data: Omit<Expert, 'id' | 'createdAt'>) => void;
   onDelete?: (expertId: string) => void;
   isCreating?: boolean;
+  presetTeamGroup?: string;
 }
 
 export function ExpertEditModal({
@@ -22,9 +25,12 @@ export function ExpertEditModal({
   onSave,
   onCreate,
   onDelete,
-  isCreating = false
+  isCreating = false,
+  presetTeamGroup
 }: ExpertEditModalProps) {
   const { t } = useTranslation();
+  const teamSt = useTeamShare();
+  const [shares, setShares] = useState<string[]>([]);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [instructions, setInstructions] = useState('');
@@ -33,19 +39,30 @@ export function ExpertEditModal({
   const [error, setError] = useState('');
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
 
-  useEffect(() => {
-    if (expert && !isCreating) {
-      setName(expert.name);
-      setDescription(expert.description);
-      setInstructions(expert.instructions);
-      setIcon(expert.icon);
-    } else if (isCreating) {
-      setName('');
-      setDescription('');
-      setInstructions('');
-      setIcon('Brain');
+useEffect(() => {
+    if (isOpen) {
+      if (expert && !isCreating) {
+        setName(expert.name);
+        setDescription(expert.description);
+        setInstructions(expert.instructions);
+        setIcon(expert.icon);
+        setShares(expert.teamShares || []);
+        setError('');
+      } else if (isCreating) {
+        setName('');
+        setDescription('');
+        setInstructions('');
+        setIcon('Brain');
+        setShares(presetTeamGroup ? [presetTeamGroup] : []);
+        setError('');
+      }
     }
-  }, [expert, isCreating]);
+  }, [expert, isCreating, isOpen, presetTeamGroup]);
+
+  const shareOptions = (teamSt?.available && teamSt.phase === 'ready') ? teamSt.groups.filter(g => g.canAddExperts !== false) : [];
+  const canShare = shareOptions.length > 0;
+  const finalShares = canShare ? shares.filter(g => shareOptions.some(o => o.id === g)) : undefined;
+  const toggleShare = (gid: string) => setShares(prev => prev.includes(gid) ? prev.filter(x => x !== gid) : [...prev, gid]);
 
   if (!isOpen) return null;
 
@@ -66,7 +83,8 @@ export function ExpertEditModal({
         name: name.trim(),
         description: description.trim(),
         instructions: instructions.trim(),
-        icon
+        icon,
+        ...(finalShares && finalShares.length ? { teamShares: finalShares } : {})
       });
     } else if (expert) {
       onSave({
@@ -74,7 +92,8 @@ export function ExpertEditModal({
         name: name.trim(),
         description: description.trim(),
         instructions: instructions.trim(),
-        icon
+        icon,
+        ...(finalShares ? { teamShares: finalShares.length ? finalShares : undefined } : {})
       });
     }
 
@@ -137,7 +156,7 @@ export function ExpertEditModal({
                 {t('changeExpertIcon')}
             </button>
             {showIconPicker && (
-             <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-2 p-4 border border-gray-200 dark:border-gray-700 rounded-lg">
+             <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-2 p-3 border border-gray-200 dark:border-gray-700 rounded-lg overflow-y-auto overscroll-contain" style={{ maxHeight: 'calc(5 * 48px + 4 * 8px + 24px)' }}>
               {AVAILABLE_EXPERT_ICONS.map((iconName) => {
                 const Icon = getIconComponent(iconName);
                 return (
@@ -169,7 +188,7 @@ export function ExpertEditModal({
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value.slice(0, 30))}
-              placeholder={t('enter_expert_name')}
+              placeholder=""
               className="w-full px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
           </div>
@@ -182,7 +201,7 @@ export function ExpertEditModal({
               type="text"
               value={description}
               onChange={(e) => setDescription(e.target.value.slice(0, 60))}
-              placeholder={t('short_description')}
+              placeholder=""
               className="w-full px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
           </div>
@@ -194,11 +213,34 @@ export function ExpertEditModal({
             <textarea
               value={instructions}
               onChange={(e) => setInstructions(e.target.value.slice(0, 1500))}
-              placeholder={t('expert_instruction_knowledge')}
+              placeholder=""
               rows={6}
               className="w-full px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500 resize-none"
             />
           </div>
+
+          {canShare && (
+            <div className="rounded-xl border border-blue-200 dark:border-blue-900/50 bg-blue-50/50 dark:bg-blue-900/10 p-4 space-y-3">
+              <div className="flex items-center gap-2">
+                <Users size={16} className="text-blue-600 dark:text-blue-400 flex-shrink-0" />
+                <p className="text-sm font-medium text-gray-900 dark:text-white">{t('team_expert_share_title')}</p>
+              </div>
+              <div className="space-y-2">
+                {shareOptions.map(g => (
+                  <label key={g.id} className="flex items-center gap-3 cursor-pointer text-sm text-gray-700 dark:text-gray-300">
+                    <input
+                      type="checkbox"
+                      checked={shares.includes(g.id)}
+                      onChange={() => toggleShare(g.id)}
+                      className="w-4 h-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                    />
+                    <span>{groupLabel(g, t)}</span>
+                  </label>
+                ))}
+              </div>
+              <p className="text-xs text-gray-500 dark:text-gray-400 leading-relaxed">{t('team_expert_share_hint')}</p>
+            </div>
+          )}
 
           {error && (
             <p className="text-sm text-red-600 dark:text-red-400">{error}</p>

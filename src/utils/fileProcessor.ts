@@ -2,6 +2,7 @@ import ExcelJS from 'exceljs';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfjsWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import mammoth from 'mammoth';
+import { pdfItemsToText } from './pdfText';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker;
 
@@ -11,15 +12,17 @@ async function extractPDFText(file: File): Promise<string> {
     const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
 
     let fullText = '';
-
-    // Extract text from each page
     for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
       const page = await pdf.getPage(pageNum);
       const textContent = await page.getTextContent();
 
-      const pageText = textContent.items
-        .map((item: any) => item.str)
-        .join(' ');
+      let pageText = '';
+      try { pageText = pdfItemsToText(textContent.items as any[]); } catch { }
+      if (!pageText) {
+        pageText = textContent.items
+          .map((item: any) => item.str)
+          .join(' ');
+      }
 
       if (pageText.trim()) {
         fullText += `Page ${pageNum}:\n${pageText}\n\n`;
@@ -42,7 +45,6 @@ async function extractPDFText(file: File): Promise<string> {
   }
 }
 
-// Excel parsing function
 async function extractExcelText(file: File): Promise<string> {
   try {
     const arrayBuffer = await file.arrayBuffer();
@@ -57,7 +59,6 @@ async function extractExcelText(file: File): Promise<string> {
 
       worksheet.eachRow((row, rowNumber) => {
         const rowValues = row.values as any[];
-        // Skip the first element (it's undefined in exceljs)
         const cells = rowValues.slice(1).map(cell => {
           if (cell === null || cell === undefined) return '';
           if (typeof cell === 'object' && 'text' in cell) return cell.text;
@@ -82,7 +83,6 @@ async function extractExcelText(file: File): Promise<string> {
   }
 }
 
-// Word document parsing function using mammoth
 async function extractWordText(file: File): Promise<string> {
   try {
     const arrayBuffer = await file.arrayBuffer();
@@ -100,7 +100,7 @@ async function extractWordText(file: File): Promise<string> {
 }
 
 export async function extractTextFromFile(file: File): Promise<string> {
-  const maxSize = 50 * 1024 * 1024; // 50MB
+  const maxSize = 50 * 1024 * 1024;
   
   if (file.size > maxSize) {
     throw new Error('File size exceeds 50MB limit');
@@ -110,7 +110,6 @@ export async function extractTextFromFile(file: File): Promise<string> {
   const fileName = file.name.toLowerCase();
 
   try {
-    // Text files - extract real content
     if (fileType.includes('text') || fileName.endsWith('.txt')) {
       const content = await file.text();
       if (!content || content.trim().length < 1) {
@@ -119,7 +118,6 @@ export async function extractTextFromFile(file: File): Promise<string> {
       return content;
     }
 
-    // CSV files - extract real content
     if (fileType.includes('csv') || fileName.endsWith('.csv')) {
       const content = await file.text();
       if (!content || content.trim().length < 1) {
@@ -128,22 +126,18 @@ export async function extractTextFromFile(file: File): Promise<string> {
       return content;
     }
 
-    // PDF files - use PDF.js for proper extraction
     if (fileType.includes('pdf') || fileName.endsWith('.pdf')) {
       return await extractPDFText(file);
     }
 
-    // Excel files - use xlsx library
     if (fileType.includes('sheet') || fileName.endsWith('.xlsx') || fileName.endsWith('.xls')) {
       return await extractExcelText(file);
     }
 
-    // Word documents - use mammoth library
     if (fileType.includes('document') || fileName.endsWith('.docx') || fileName.endsWith('.doc')) {
       return await extractWordText(file);
     }
 
-    // For any other file type, try to read as text
     const content = await file.text();
     if (!content || content.trim().length < 1) {
       throw new Error('File appears to be empty or binary');
@@ -151,12 +145,10 @@ export async function extractTextFromFile(file: File): Promise<string> {
     return content;
 
   } catch (error) {
-    // If it's already our custom error, re-throw it
     if (error instanceof Error) {
       throw error;
     }
     
-    // For any other error, show generic message
     throw new Error('Not possible to extract content');
   }
 }
@@ -169,5 +161,5 @@ export function getFileTypeFromName(fileName: string): 'pdf' | 'csv' | 'excel' |
   if (name.endsWith('.xlsx') || name.endsWith('.xls')) return 'excel';
   if (name.endsWith('.docx') || name.endsWith('.doc')) return 'doc';
   
-  return 'doc'; // Default fallback
+  return 'doc';
 } 

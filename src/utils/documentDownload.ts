@@ -14,11 +14,18 @@ import {
   TableRow,
   TableCell,
   BorderStyle,
-  WidthType
+  WidthType,
+  PageNumber
 } from 'docx';
 import { Capacitor } from '@capacitor/core';
 import { Filesystem, Directory } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
+import JSZip from 'jszip';
+import { stripThought } from './docExport/markdownBlocks';
+import { PdfFlow, createAnswerPdf } from './docExport/pdfRenderer';
+import { WORD_CONTENT_WIDTH, WORD_PAGE, buildWordBody, wordDocumentStyles } from './docExport/wordRenderer';
+
+const EXPORT_V2 = true;
 
 interface RichTextSegment {
   text: string;
@@ -36,6 +43,38 @@ interface CustomTemplateOptions {
   recipientInfo?: string;
   footerInfo?: string;
   showPageNumbers: boolean;
+  fontSize?: number;
+}
+
+export async function downloadMultipleFiles(
+  files: { name: string; blob: Blob }[],
+  folderName: string
+) {
+  if (files.length === 0) return;
+
+  if (files.length === 1) {
+    await saveBlob(files[0].blob, files[0].name);
+    return;
+  }
+
+  const zip = new JSZip();
+  const usedNames = new Set<string>();
+  for (const file of files) {
+    let uniqueName = file.name;
+    let counter = 1;
+    const dot = file.name.lastIndexOf('.');
+    const base = dot > 0 ? file.name.substring(0, dot) : file.name;
+    const ext = dot > 0 ? file.name.substring(dot) : '';
+    while (usedNames.has(uniqueName)) {
+      uniqueName = `${base} (${counter})${ext}`;
+      counter++;
+    }
+    usedNames.add(uniqueName);
+    zip.file(uniqueName, file.blob);
+  }
+  const zipBlob = await zip.generateAsync({ type: 'blob' });
+  const safeName = (folderName || 'files').replace(/[^a-zA-Z0-9_\- ]/g, '_').trim() || 'files';
+  await saveBlob(zipBlob, `${safeName}.zip`);
 }
 
 export async function saveBlob(blob: Blob, filename: string) {
@@ -56,10 +95,9 @@ export async function saveBlob(blob: Blob, filename: string) {
       const canShareResult = await Share.canShare();
       if (canShareResult.value) {
         await Share.share({
-          url: savedFile.uri,
           title: filename,
           dialogTitle: platform === 'android' ? 'Save to Downloads' : 'Save file',
-          files: [savedFile.uri],
+          files: [savedFile.uri], 
         });
       }
     } catch (error) {
@@ -187,6 +225,24 @@ function printWrappedRichText(
   return yPos + lineHeight;
 }
 
+function pageNumberFooter(font: string): Footer {
+  return new Footer({
+    children: [
+      new Paragraph({
+        alignment: AlignmentType.CENTER,
+        children: [
+          new TextRun({
+            children: [PageNumber.CURRENT, ' / ', PageNumber.TOTAL_PAGES],
+            font,
+            size: 18,
+            color: '666666',
+          }),
+        ],
+      }),
+    ],
+  });
+}
+
 function getImageDimensions(base64: string): Promise<{ width: number; height: number }> {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -199,6 +255,12 @@ function getImageDimensions(base64: string): Promise<{ width: number; height: nu
 }
 
 export async function downloadAsPDF(content: string) {
+  if (EXPORT_V2) {
+    const pdf = createAnswerPdf(stripThought(content), 'helvetica');
+    await saveBlob(pdf.output('blob'), `response_${Date.now()}.pdf`);
+    return;
+  }
+  content = stripThought(content);
   const doc = new jsPDF();
   const pageHeight = doc.internal.pageSize.height;
   const pageWidth = doc.internal.pageSize.width;
@@ -315,6 +377,23 @@ export async function downloadAsPDF(content: string) {
 }
 
 export async function downloadAsWord(content: string) {
+  if (EXPORT_V2) {
+    const body = buildWordBody(stripThought(content), { font: 'Calibri' });
+    const doc = new Document({
+      styles: wordDocumentStyles('Calibri'),
+      numbering: { config: body.numbering },
+      sections: [
+        {
+          properties: { page: WORD_PAGE },
+          footers: { default: pageNumberFooter('Calibri') },
+          children: body.children,
+        },
+      ],
+    });
+    await saveBlob(await Packer.toBlob(doc), `response_${Date.now()}.docx`);
+    return;
+  }
+  content = stripThought(content);
   const rawResponse = unwrapMarkdownTables(content);
   const lines = rawResponse.split('\n');
   const docChildren: any[] = [];
@@ -422,8 +501,23 @@ export async function downloadAsWord(content: string) {
   await saveBlob(blob, `response_${Date.now()}.docx`);
 }
 
-export async function generateCustomPDF(opts: CustomTemplateOptions) {
+export const DEFAULT_TEMPLATE_FONT_SIZE = 12;
+export const MIN_TEMPLATE_FONT_SIZE = 8;
+export const MAX_TEMPLATE_FONT_SIZE = 24;
+
+function templateFontSize(opts: CustomTemplateOptions): number {
+  const n = Number(opts.fontSize);
+  if (!isFinite(n) || n <= 0) return DEFAULT_TEMPLATE_FONT_SIZE;
+  return Math.min(MAX_TEMPLATE_FONT_SIZE, Math.max(MIN_TEMPLATE_FONT_SIZE, n));
+}
+
+function imageFormatOf(dataUrl: string): 'PNG' | 'JPEG' {
+  return /^data:image\/jpe?g/i.test(dataUrl) ? 'JPEG' : 'PNG';
+}
+
+export async function buildCustomPdf(opts: CustomTemplateOptions): Promise<jsPDF> {
   const doc = new jsPDF();
+  const fs = templateFontSize(opts);
   const width = doc.internal.pageSize.width;
   const height = doc.internal.pageSize.height;
   const margin = 20;
@@ -443,7 +537,7 @@ export async function generateCustomPDF(opts: CustomTemplateOptions) {
       if (opts.position === 'top-right') imgX = width - margin - imgWidth;
       else if (opts.position === 'top-center') imgX = (width / 2) - (imgWidth / 2);
 
-      doc.addImage(opts.logo, 'PNG', imgX, currentY, imgWidth, imgHeight);
+      doc.addImage(opts.logo, imageFormatOf(opts.logo), imgX, currentY, imgWidth, imgHeight);
       currentY += imgHeight + 10;
     } catch (e) {
       console.error("Error adding logo", e);
@@ -451,6 +545,22 @@ export async function generateCustomPDF(opts: CustomTemplateOptions) {
   }
 
   if (opts.template === 'header' || opts.template === 'footer') {
+    if (EXPORT_V2) {
+      const hf = new PdfFlow(doc, { family: opts.font, left: margin, right: margin, top: 20, bottom: 20, fontSize: fs });
+      const hs = Math.max(7, fs - 2);
+      const colW = width / 2 - margin - 5;
+      let senderH = 0;
+      let recipientH = 0;
+      if (opts.senderInfo) {
+        hf.y = currentY;
+        senderH = hf.plainBlock(opts.senderInfo, { x: margin, maxW: colW, size: hs }).height;
+      }
+      if (opts.recipientInfo) {
+        hf.y = currentY;
+        recipientH = hf.plainBlock(opts.recipientInfo, { rightEdge: width - margin, maxW: colW, size: hs }).height;
+      }
+      if (senderH || recipientH) currentY += Math.max(senderH, recipientH) + 12;
+    } else {
     doc.setFontSize(10);
 
     if (opts.senderInfo) {
@@ -467,8 +577,21 @@ export async function generateCustomPDF(opts: CustomTemplateOptions) {
     const senderH = opts.senderInfo ? doc.getTextDimensions(opts.senderInfo).h : 0;
     const recipientH = opts.recipientInfo ? doc.getTextDimensions(opts.recipientInfo).h : 0;
     currentY += Math.max(senderH, recipientH) + 15;
+    }
   }
 
+  if (EXPORT_V2) {
+    const flow = new PdfFlow(doc, {
+      family: opts.font,
+      left: margin,
+      right: margin,
+      top: 20,
+      bottom: opts.template === 'footer' && opts.footerInfo ? 30 : 20,
+      startY: currentY,
+      fontSize: fs,
+    });
+    flow.renderMarkdown(stripThought(opts.response));
+  } else {
   let yPos = currentY;
   const rawResponse = unwrapMarkdownTables(opts.response);
   const lines = rawResponse.split('\n');
@@ -560,6 +683,7 @@ export async function generateCustomPDF(opts: CustomTemplateOptions) {
   });
 
   flushTableBuffer();
+  }
 
   if (opts.template === 'footer' && opts.footerInfo) {
     const footerY = height - 20;
@@ -569,8 +693,15 @@ export async function generateCustomPDF(opts: CustomTemplateOptions) {
     doc.setDrawColor(200);
     doc.line(margin, footerY - 5, width - margin, footerY - 5);
 
+    if (EXPORT_V2) {
+      const ff = new PdfFlow(doc, { family: opts.font, left: margin, right: margin, top: 0, bottom: 0, fontSize: fs });
+      doc.setPage(doc.getNumberOfPages());
+      ff.y = footerY - 3;
+      ff.plainBlock(opts.footerInfo, { x: margin, maxW: maxLineWidth, size: Math.max(7, fs - 3), color: [100, 100, 100] });
+    } else {
     const footerLines = doc.splitTextToSize(opts.footerInfo, maxLineWidth);
     doc.text(footerLines, margin, footerY);
+    }
     doc.setTextColor(0);
   }
 
@@ -583,8 +714,17 @@ export async function generateCustomPDF(opts: CustomTemplateOptions) {
     }
   }
 
-  const pdfBlob = doc.output('blob');
-  await saveBlob(pdfBlob, `custom_doc_${Date.now()}.pdf`);
+  return doc;
+}
+
+export async function generateCustomPDF(opts: CustomTemplateOptions) {
+  const doc = await buildCustomPdf(opts);
+  await saveBlob(doc.output('blob'), `custom_doc_${Date.now()}.pdf`);
+}
+
+export async function renderCustomPdfPreview(opts: CustomTemplateOptions): Promise<ArrayBuffer> {
+  const doc = await buildCustomPdf(opts);
+  return doc.output('arraybuffer');
 }
 
 export async function generateCustomWord(opts: CustomTemplateOptions) {
@@ -625,6 +765,57 @@ export async function generateCustomWord(opts: CustomTemplateOptions) {
   }
 
   if ((opts.template === 'header' || opts.template === 'footer') && (opts.senderInfo || opts.recipientInfo)) {
+    if (EXPORT_V2) {
+      const fsW = templateFontSize(opts);
+      const hs = Math.max(7, fsW - 2);
+      const total = WORD_CONTENT_WIDTH;
+      const measure = (text: string): number => {
+        const d = new jsPDF();
+        d.setFont(opts.font, 'normal');
+        let w = 0;
+        text.split(/\r?\n/).forEach((l) => {
+          w = Math.max(w, (d.getStringUnitWidth(l, { doKerning: false } as any) * hs) / d.internal.scaleFactor);
+        });
+        return Math.round((w / 25.4) * 1440);
+      };
+      const recip = opts.recipientInfo || '';
+      const rw = recip
+        ? Math.min(Math.max(measure(recip) + 500, 1800), Math.floor(total * 0.55))
+        : Math.floor(total / 2);
+      const lw = total - rw;
+      const noBorder = {
+        top: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+        bottom: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+        left: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+        right: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+      };
+      const blockCell = (text: string, w: number, padLeft: number) =>
+        new TableCell({
+          width: { size: w, type: WidthType.DXA },
+          borders: noBorder,
+          margins: { top: 0, bottom: 0, left: padLeft, right: 0 },
+          children: [
+            new Paragraph({
+              alignment: AlignmentType.LEFT,
+              spacing: { after: 0 },
+              children: text
+                .replace(/\r\n?/g, '\n')
+                .split('\n')
+                .map((l, k) => new TextRun({ text: l, break: k ? 1 : undefined, font: fontName, size: Math.round(hs * 2) })),
+            }),
+          ],
+        });
+      children.push(
+        new Table({
+          layout: TableLayoutType.FIXED,
+          width: { size: total, type: WidthType.DXA },
+          columnWidths: [lw, rw],
+          borders: { ...noBorder, insideHorizontal: noBorder.top, insideVertical: noBorder.top },
+          rows: [new TableRow({ children: [blockCell(opts.senderInfo || '', lw, 0), blockCell(recip, rw, 200)] })],
+        })
+      );
+      children.push(new Paragraph({ children: [], spacing: { after: 300 } }));
+    } else {
     const colWidth = 4600;
 
     const senderCell = new TableCell({
@@ -670,8 +861,15 @@ export async function generateCustomWord(opts: CustomTemplateOptions) {
 
     children.push(headerTable);
     children.push(new Paragraph({ text: "", spacing: { after: 400 } }));
+    }
   }
 
+  let numberingConfig: any[] = [];
+  if (EXPORT_V2) {
+    const body = buildWordBody(stripThought(opts.response), { font: fontName, fontSize: templateFontSize(opts) });
+    children.push(...body.children);
+    numberingConfig = body.numbering;
+  } else {
   const rawResponse = unwrapMarkdownTables(opts.response);
   const lines = rawResponse.split('\n');
   let tableBuffer: string[] = [];
@@ -781,22 +979,33 @@ export async function generateCustomWord(opts: CustomTemplateOptions) {
   });
 
   flushTableBuffer();
+  }
 
   const footers: any = {};
 
   if (opts.template === 'footer' && opts.footerInfo) {
-    footers.first = new Footer({
-      children: [
-        new Paragraph({
-          children: [new TextRun({ text: opts.footerInfo, size: 18, color: "666666", font: fontName })],
-          alignment: AlignmentType.CENTER,
-          border: { top: { style: BorderStyle.SINGLE, size: 6, color: "CCCCCC" } }
-        })
-      ]
-    });
+    const firstChildren: Paragraph[] = [
+      new Paragraph({
+        children: [new TextRun({ text: opts.footerInfo, size: 18, color: "666666", font: fontName })],
+        alignment: AlignmentType.CENTER,
+        border: { top: { style: BorderStyle.SINGLE, size: 6, color: "CCCCCC" } }
+      })
+    ];
+    if (EXPORT_V2 && opts.showPageNumbers) {
+      firstChildren.push(new Paragraph({
+        alignment: AlignmentType.RIGHT,
+        children: [new TextRun({ children: [PageNumber.CURRENT, ' / ', PageNumber.TOTAL_PAGES], font: fontName, size: 18, color: "666666" })]
+      }));
+    }
+    footers.first = new Footer({ children: firstChildren });
+  } else if (EXPORT_V2 && opts.showPageNumbers) {
+    footers.first = pageNumberFooter(fontName);
   }
 
   if (opts.showPageNumbers) {
+    if (EXPORT_V2) {
+      footers.default = pageNumberFooter(fontName);
+    } else {
     footers.default = new Footer({
       children: [
         new Paragraph({
@@ -807,17 +1016,65 @@ export async function generateCustomWord(opts: CustomTemplateOptions) {
         })
       ]
     });
+    }
   }
 
   const sectionProps: any = {
     children: children,
-    properties: {
+    properties: EXPORT_V2 ? { titlePage: true, page: WORD_PAGE } : {
       titlePage: true,
     },
     footers: footers
   };
 
-  const doc = new Document({ sections: [sectionProps] });
+  const doc = new Document(EXPORT_V2
+    ? { styles: wordDocumentStyles(fontName, templateFontSize(opts)), numbering: { config: numberingConfig }, sections: [sectionProps] }
+    : { sections: [sectionProps] });
   const blob = await Packer.toBlob(doc);
   await saveBlob(blob, `custom_doc_${Date.now()}.docx`);
+}
+
+export async function downloadFile(
+  content: string,
+  filename: string,
+  mimeType: string = 'text/plain',
+  downloadType: string = 'chat'
+): Promise<void> {
+  const isNative = Capacitor.isNativePlatform();
+
+  if (isNative) {
+    try {
+      const platform = Capacitor.getPlatform();
+
+      const result = await Filesystem.writeFile({
+        path: filename,
+        data: content,
+        directory: Directory.Cache,
+        encoding: 'utf8',
+        recursive: true,
+      });
+
+      const canShareResult = await Share.canShare();
+      if (canShareResult.value) {
+        await Share.share({
+          title: filename,
+          dialogTitle: platform === 'android' ? 'Save to Downloads' : 'Save file',
+          files: [result.uri],
+        });
+      }
+
+    } catch (error) {
+      console.error('Error downloading file on native platform:', error);
+      throw error;
+    }
+  } else {
+    const dataBlob = new Blob([content], { type: mimeType });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(dataBlob);
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(link.href);
+  }
 }

@@ -4,11 +4,10 @@ import { capacitorStorage, unifiedStorage } from './capacitorStorage';
 
 const isNative = Capacitor.isNativePlatform();
 
-// Configure localForage
 localforage.config({
   name: 'xPrivo',
   version: 1.0,
-  size: 4980736, // Size of the database
+  size: 4980736,
   storeName: 'xprivo_ai_store',
   description: 'xPrivo local storage for chats, workspaces, and files'
 });
@@ -34,34 +33,28 @@ export const settingsStore = localforage.createInstance({
   storeName: 'settings'
 });
 
-// Migration utility to move data from localStorage to localForage
 export async function migrateFromLocalStorage(): Promise<void> {
   try {
-    // Migrate chats
     const chatsData = localStorage.getItem('chats');
     if (chatsData && !(await chatStore.getItem('chats'))) {
       await chatStore.setItem('chats', chatsData);
     }
     
-    // Migrate workspaces
     const workspacesData = localStorage.getItem('workspaces');
     if (workspacesData && !(await workspaceStore.getItem('workspaces'))) {
       await workspaceStore.setItem('workspaces', workspacesData);
     }
-    
-    // Migrate files
+
     const filesData = localStorage.getItem('files');
     if (filesData && !(await fileStore.getItem('files'))) {
       await fileStore.setItem('files', filesData);
     }
-    
-    // Migrate AI settings
+
     const aiSettingsData = localStorage.getItem('aiSettings');
     if (aiSettingsData && !(await settingsStore.getItem('aiSettings'))) {
       await settingsStore.setItem('aiSettings', aiSettingsData);
     }
     
-    // Migrate other settings
     const settingsToMigrate = [
       'theme', 'language', 'useCurrentDate', 'requestType', 
       'safeWebSearchActive', 'userConsent', 'hideInfoBoxes', 'accountStatus'
@@ -78,10 +71,7 @@ export async function migrateFromLocalStorage(): Promise<void> {
   }
 }
 
-// Storage utilities with async/await support
-// Use Capacitor storage on native platforms, localForage on web
 export const storage = isNative ? unifiedStorage : {
-  // Generic get/set for any store
   async getItem(store: LocalForage, key: string): Promise<string | null> {
     try {
       return await store.getItem(key);
@@ -106,8 +96,6 @@ export const storage = isNative ? unifiedStorage : {
       console.error('Error removing key');
     }
   },
-
-  // Convenience methods for specific stores
   chats: {
     async get(): Promise<string | null> {
       return storage.getItem(chatStore, 'chats');

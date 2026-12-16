@@ -16,15 +16,13 @@ export function FileManager({ files, images, onMentionFile, onClose }: FileManag
   const [selectedFile, setSelectedFile] = useState<{ name: string; content: string; type: 'file' | 'image' } | null>(null);
   const [showImageModal, setShowImageModal] = useState<{ name: string; content: string } | null>(null);
 
-  // Extract file names from chat-specific keys
   const fileEntries = Object.entries(files).map(([key, content]) => {
-    const fileName = key.split('_').slice(2).join('_'); // Remove chatId_file_ prefix
+    const fileName = key.split('_').slice(2).join('_');
     return [fileName, content, 'file' as const];
   });
 
-  // Extract image names from chat-specific keys
   const imageEntries = Object.entries(images).map(([key, content]) => {
-    const imageName = key.split('_').slice(2).join('_'); // Remove chatId_image_ prefix
+    const imageName = key.split('_').slice(2).join('_');
     return [imageName, content, 'image' as const];
   });
 
@@ -99,7 +97,6 @@ export function FileManager({ files, images, onMentionFile, onClose }: FileManag
         ))}
       </div>
 
-      {/* File Content Modal */}
       <Modal
         isOpen={!!selectedFile}
         onClose={() => setSelectedFile(null)}
@@ -114,7 +111,6 @@ export function FileManager({ files, images, onMentionFile, onClose }: FileManag
         </div>
       </Modal>
 
-      {/* Image Modal */}
       <Modal
         isOpen={!!showImageModal}
         onClose={() => setShowImageModal(null)}

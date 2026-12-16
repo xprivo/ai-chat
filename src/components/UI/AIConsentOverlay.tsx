@@ -3,6 +3,7 @@ import { Capacitor } from '@capacitor/core';
 import { capacitorStorage } from '../../utils/capacitorStorage';
 import { Portal } from './Portal';
 import { useTranslation } from '../../hooks/useTranslation';
+import { SETUP_CONFIG } from '../../config/setup';
 
 const CONSENT_KEY = 'consent_app_ai';
 
@@ -24,6 +25,8 @@ interface AIConsentOverlayProps {
 
 export function AIConsentOverlay({ onAccept, onDecline }: AIConsentOverlayProps) {
   const { t } = useTranslation();
+  const privacyPolicyUrl = SETUP_CONFIG.privacyPolicyUrl;
+  
   return (
     <Portal>
       <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-[10010] flex items-end sm:items-center justify-center p-4 sm:p-6">
@@ -35,9 +38,23 @@ export function AIConsentOverlay({ onAccept, onDecline }: AIConsentOverlayProps)
             <h2 className="text-lg font-semibold text-gray-900 dark:text-white mb-3">
               {t('data_processing_notice_title')}
             </h2>
-            <p className="text-sm text-gray-600 dark:text-gray-400 leading-relaxed mb-6">
-              {t('data_processing_notice_body')}
+            <p className="text-sm text-gray-600 dark:text-gray-400 leading-relaxed mb-4">
+              {t('data_processing_notice_body_new')}
             </p>
+
+            {privacyPolicyUrl && (
+              <div className="text-center mb-5">
+                <a
+                  href={privacyPolicyUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-sm font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 hover:underline transition-colors"
+                >
+                  {t('common_privacyPolicy')}
+                </a>
+              </div>
+            )}
+
             <div className="flex flex-col gap-3">
               <button
                 onClick={onAccept}

@@ -5,11 +5,12 @@ export const SETUP_CONFIG = {
   // App branding
   appName: 'xPrivo',
 
-  appVersion: '4.0.0',
+  appVersion: '5.0.0',
+
+  softwareVersion: 5,
 
   // FOSS / F-Droid mode: when true and running on native Android, the app behaves like
-  // an F-Droid distribution — no Google Play billing. Upgrade opens the
-  // external payment website instead, exactly like the browser version.
+  // an F-Droid distribution without Google Play billing
   isFoss: false,
 
   // Branding - Icon in the Menu
@@ -17,18 +18,20 @@ export const SETUP_CONFIG = {
   
   // Default AI provider settings
   defaultProvider: {
-    name: 'xPrivo (llama / mistral /  gpt-oss)',
-    url: 'https://www.xprivo.com/v1/chat/completions',
+    name: 'xPrivo (mistral / glm / deepseek)',
+    url: 'https://www.xprivo.com/v2/chat/completions',
     authorization: 'Bearer API_KEY_XPRIVO',
     model: 'xprivo',
     enableWebSearch: false, 
     enableSafeWebSearch: true // Safe web search enabled by default
   },
   
+  E2EE_BETA: false,
+
   pro_switcher: 'banner' as 'off' | 'banner' | 'on',
   pro_switcher_website: "https://www.example.com",
 
-  // Web Search Configuration - DEPRECATED  
+  // Web Search Configuration
   webSearch: {
     endpoint: 'https://www.xprivo.com/v1/web/search', // The URL for your web search API
     country: '',
@@ -107,9 +110,12 @@ export const SETUP_CONFIG = {
     enabled: true
   },
 
-  get_pro_models: true, // Should be false unless you show special PRO models
- 
-  show_search_engine: false,  //search engine button in sidebar - false for local deployment
+  get_pro_models: false, // Should be false unless you show special PRO models
+
+  show_api: true,       // API button in sidebar
+  isEcoHosted: true,    // if running on eco friendly 100% renewable energy infrastructure
+  
+  show_search_engine: true,  //search engine button in sidebar - false for local deployment
   show_browser: false,        //mobile browser - false for local deployment
 
   show_protection_badge: true,  // Not serving over a privacy-first provider? Probably set the following to false
@@ -117,8 +123,26 @@ export const SETUP_CONFIG = {
 
   acceptConsentBanner: false, //important to make this true if you use non-functional cookies
 
-  showWelcomePersonalisation: 'tone' as 'expert' | 'tone' | '',
+  showWelcomePersonalisation: '' as 'expert' | 'tone' | '',
+
+  infobox_addition: false,
+  infobox_hide_forever: false,
   
   // Sponsored content settings
-  get_sponsored_content: false
+  get_sponsored_content: false,
+
+  chatinputModelVisibleText: 'model' as '' | 'model' | 'model_word', 
+
+  audio_input: false, //set to true to enable audio input for any model
+
+  api_crypto_pay: false,
+  pro_cryptopay: false,
+
+  image_compression_size: 5, // treshold MB at which larger images will be compressed in the chat
+  
+  // Cloud Sync & Self-Hosting defaults (E2EE)
+  cloudSync: {
+    defaultEndpoint: 'https://www.xprivo.com/auth/cloudsync',
+    defaultKey: '' // Set this to a valid strong "userid" key if you want to overwrite the defaultEndpoint with your own self-hosted endpoint. Every key represents a "user" in the s3 storage and every user will have a master password that needs to be created during the initial sync!
+  }
 };

@@ -9,7 +9,7 @@ export interface Shortcut {
 
 export interface ShortcutAction {
   type: 'widget' | 'ai' | 'search';
-  widget?: 'calculator' | 'currency' | 'weather'; //'unit-converter'
+  widget?: 'calculator' | 'currency' | 'weather';
   query?: string;
   aiMode?: boolean;
 }
@@ -38,18 +38,6 @@ export const SHORTCUTS: Shortcut[] = [
       query: query.trim(),
     }),
   },
-  /*{
-    shortcut: '/u',
-    nameKey: 'shortcuts_info_unit_name', // Make sure we add these to our JSON if uncommented
-    descriptionKey: 'shortcuts_info_unit_desc',
-    categoryKey: 'shortcuts_info_category_widgets',
-    icon: 'Ruler',
-    handler: (query: string) => ({
-      type: 'widget',
-      widget: 'unit-converter',
-      query: query.trim(),
-    }),
-  },*/
   {
     shortcut: '/ai',
     nameKey: 'shortcuts_info_ai_name',
@@ -64,7 +52,7 @@ export const SHORTCUTS: Shortcut[] = [
   },
 ];
 
-export const POPULAR_SHORTCUTS = ['/ai', '/c', '/m']; //'/u'
+export const POPULAR_SHORTCUTS = ['/ai', '/c', '/m'];
 
 function shortcutScore(shortcut: Shortcut, input: string, localizedName: string): number {
   const shortcutLower = shortcut.shortcut.toLowerCase();

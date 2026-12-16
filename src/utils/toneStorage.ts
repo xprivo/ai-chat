@@ -27,7 +27,6 @@ export async function saveTonePreference(toneId: string | null): Promise<void> {
     } else {
       await storage.settings.remove('selectedTone');
     }
-    // Mark notification as unread whenever tone changes
     await storage.settings.set('toneNotificationRead', 'false');
   } catch (error) {
     console.error('Error saving tone preference:', error);
